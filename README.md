@@ -187,7 +187,7 @@ Alternative ohne Unity-Konto: Alle Spieler installieren **Tailscale**, **ZeroTie
 
 ## Auf GitHub hochladen und automatisch bauen
 
-Im Ordner `.github/workflows/build.yml` steht ein Workflow, der mit **GameCI** auf GitHub-Servern baut. Er erzeugt:
+Im Ordner `.github/workflows/build.yml` steht ein Workflow, der komplett auf GitHub-Servern baut. Unity wird dort mit den **Buildalon**-Actions installiert und mit deinem Unity-Konto (Personal reicht) aktiviert, eine Lizenzdatei ist nicht nötig. Er erzeugt:
 
 | Plattform | Datei | Signatur |
 |---|---|---|
@@ -207,14 +207,15 @@ git commit -m "Clunks: erste Version"
 gh repo create Clunks --private --source . --push
 ```
 
-### 2. Lizenz und Zertifikate als Secrets hinterlegen (einmalig)
-1. Im Unity Hub unter *Einstellungen → Lizenzen → Hinzufügen* eine **kostenlose Personal-Lizenz** holen. Dadurch entsteht `C:\ProgramData\Unity\Unity_lic.ulf`.
-2. Dieses Script ausführen:
+### 2. Unity-Konto und Zertifikate als Secrets hinterlegen (einmalig)
+Am Unity-Konto muss die **Zwei-Faktor-Anmeldung aus** sein, sonst hängt die automatische Aktivierung.
+
+1. Dieses Script ausführen:
    ```powershell
    powershell -ExecutionPolicy Bypass -File tools\setup-secrets.ps1
    ```
-   Es hinterlegt die Unity-Lizenz und deine Unity-Zugangsdaten als Secrets. Außerdem erzeugt es einen **festen Android-Keystore** (27 Jahre gültig) und ein **festes Windows-Code-Signing-Zertifikat** (10 Jahre) und speichert beides direkt per `gh` als GitHub-Secrets. Die Dateien liegen danach in `.secrets\`, der Ordner ist in `.gitignore`. **Sichere ihn**, zum Beispiel im Passwortmanager. Ohne den Keystore kannst du keine Android-Updates mehr ausliefern.
-3. Optional:
+   Es hinterlegt deine Unity-Zugangsdaten (`UNITY_EMAIL`, `UNITY_PASSWORD`). Außerdem erzeugt es einen **festen Android-Keystore** (27 Jahre gültig) und ein **festes Windows-Code-Signing-Zertifikat** (10 Jahre) und speichert beides direkt per `gh` als GitHub-Secrets. Die Dateien liegen danach in `.secrets\`, der Ordner ist in `.gitignore`. **Sichere ihn**, zum Beispiel im Passwortmanager. Ohne den Keystore kannst du keine Android-Updates mehr ausliefern.
+2. Optional:
    - **GPG** für signierte Prüfsummen:
      ```powershell
      gpg --quick-gen-key "Clunks Release <contact@julianstadler.it>"

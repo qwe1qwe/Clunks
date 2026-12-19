@@ -32,9 +32,22 @@ try {
     # ---------- Unity-Lizenz ----------
     if (-not $SkipUnity) {
         Write-Host "`n== Unity-Lizenz ==" -ForegroundColor Cyan
-        $ulf = "C:\ProgramData\Unity\Unity_lic.ulf"
-        if (-not (Test-Path $ulf)) { throw "Keine Lizenzdatei unter $ulf. Unity Hub > Einstellungen > Lizenzen > Hinzufügen > Kostenlose Personal-Lizenz." }
-        SetSecret "UNITY_LICENSE" (Get-Content $ulf -Raw)
+        # Neuere Unity-Hub-Versionen legen Personal-Lizenzen als XML im Benutzerprofil ab statt als .ulf
+        $candidates = @(
+            "C:\ProgramData\Unity\Unity_lic.ulf",
+            (Join-Path $env:LOCALAPPDATA "Unity\licenses\UnityEntitlementLicense.xml")
+        )
+        $lic = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $lic) {
+            Write-Host "  Keine Lizenzdatei gefunden. Gesucht in:" -ForegroundColor Yellow
+            $candidates | ForEach-Object { Write-Host "    $_" }
+            Write-Host "  Unity Hub > Einstellungen (Zahnrad) > Lizenzen > Hinzufügen > 'Kostenlose Personal-Lizenz holen', danach Script erneut starten." -ForegroundColor Yellow
+            Write-Host "  (Mit -SkipUnity kannst du die übrigen Secrets trotzdem schon setzen.)"
+            throw "Unity-Lizenz fehlt."
+        }
+        Write-Host "  Lizenzdatei: $lic"
+        if ($lic -like "*.xml") { Write-Host "  Hinweis: XML-Lizenz (neues Format). Wird sie im Build abgelehnt, zuerst im Unity Hub 'Kostenlose Personal-Lizenz holen' ausführen, dann entsteht meist die .ulf-Datei." -ForegroundColor Yellow }
+        SetSecret "UNITY_LICENSE" (Get-Content $lic -Raw)
         $mail = Read-Host "Unity-Konto E-Mail"
         SetSecret "UNITY_EMAIL" $mail
         $pw = Plain (Read-Host "Unity-Konto Passwort" -AsSecureString)
@@ -45,11 +58,19 @@ try {
     if (-not $SkipAndroid) {
         Write-Host "`n== Android-Keystore ==" -ForegroundColor Cyan
         $ks = Join-Path $out "clunks.keystore"
-        $ksPass = Plain (Read-Host "Neues Keystore-Passwort (min. 6 Zeichen, GUT MERKEN)" -AsSecureString)
+        $keytool = Get-ChildItem "C:\Program Files\Unity\Hub\Editor\*\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK\bin\keytool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($keytool) { $keytool = $keytool.FullName } else { $keytool = (Get-Command keytool -ErrorAction Stop).Source }
+        $exists = Test-Path $ks
+        $prompt = if ($exists) { "Passwort des VORHANDENEN Keystores" } else { "Neues Keystore-Passwort (min. 6 Zeichen, GUT MERKEN)" }
+        $ksPass = Plain (Read-Host $prompt -AsSecureString)
         if ($ksPass.Length -lt 6) { throw "Passwort zu kurz." }
-        if (-not (Test-Path $ks)) {
-            $keytool = Get-ChildItem "C:\Program Files\Unity\Hub\Editor\*\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK\bin\keytool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($keytool) { $keytool = $keytool.FullName } else { $keytool = (Get-Command keytool -ErrorAction Stop).Source }
+        if ($exists) {
+            # Passwort prüfen, damit nie ein falsches Secret gesetzt wird
+            & $keytool -list -keystore $ks -storepass $ksPass -alias clunks *> $null
+            if ($LASTEXITCODE -ne 0) { throw "Falsches Keystore-Passwort – es wurde nichts geändert." }
+            Write-Host "  Passwort korrekt."
+        }
+        if (-not $exists) {
             & $keytool -genkeypair -v -keystore $ks -alias clunks -keyalg RSA -keysize 4096 -validity 10000 `
                 -storepass $ksPass -keypass $ksPass -dname "CN=$Publisher, O=$Publisher, C=$Country"
         } else { Write-Host "  Vorhandener Keystore wird verwendet: $ks" }
@@ -64,8 +85,15 @@ try {
         Write-Host "`n== Windows-Code-Signing ==" -ForegroundColor Cyan
         $pfx = Join-Path $out "clunks-codesign.pfx"
         $cer = Join-Path $out "clunks-codesign.cer"
-        $pfxPass = Plain (Read-Host "Neues Passwort für das Windows-Zertifikat" -AsSecureString)
-        if (-not (Test-Path $pfx)) {
+        $pfxExists = Test-Path $pfx
+        $pfxPrompt = if ($pfxExists) { "Passwort des VORHANDENEN Windows-Zertifikats" } else { "Neues Passwort für das Windows-Zertifikat" }
+        $pfxPass = Plain (Read-Host $pfxPrompt -AsSecureString)
+        if ($pfxExists) {
+            try { $null = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $pfxPass) }
+            catch { throw "Falsches Zertifikats-Passwort – es wurde nichts geändert." }
+            Write-Host "  Passwort korrekt."
+        }
+        if (-not $pfxExists) {
             $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$Publisher, O=$Publisher, C=$Country" `
                 -KeyAlgorithm RSA -KeyLength 4096 -HashAlgorithm SHA256 -KeyExportPolicy Exportable `
                 -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(10)

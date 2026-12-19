@@ -2,7 +2,7 @@
 # und veröffentlicht bei Tags (v1.2.3) ein GitHub-Release.
 #
 # Benötigte Secrets (siehe README → "Automatische Builds"):
-#   UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD                      – Pflicht
+#   UNITY_EMAIL, UNITY_PASSWORD   – Unity-Konto (Personal reicht, 2FA muss aus sein)
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS,
 #   ANDROID_KEYALIAS_NAME, ANDROID_KEYALIAS_PASS                    – fester Android-Schlüssel
 #   WINDOWS_PFX_BASE64, WINDOWS_PFX_PASSWORD                        – Windows-Code-Signing
@@ -39,19 +39,12 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "Version: $V (Build ${GITHUB_RUN_NUMBER})"
-      - name: Unity-Lizenz vorhanden?
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-        run: |
-          if [ -z "$UNITY_LICENSE" ]; then
-            echo "::error::Secret UNITY_LICENSE fehlt – siehe README (tools/setup-secrets.ps1)."
-            exit 1
-          fi
 
   build:
     name: Build ${{ matrix.targetPlatform }}
     needs: version
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -61,68 +54,119 @@ jobs:
           - StandaloneOSX
           - Android
           - WebGL
+    env:
+      V: ${{ needs.version.outputs.version }}
+      T: ${{ matrix.targetPlatform }}
     steps:
+      - name: Speicherplatz freigeben
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: ${{ matrix.targetPlatform != 'Android' }}
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           lfs: true
-
-      - name: Platz schaffen (Android)
-        if: matrix.targetPlatform == 'Android'
-        uses: jlumbroso/free-disk-space@v1.3.1
 
       - uses: actions/cache@v4
         with:
           path: Library
-          key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('Packages/packages-lock.json', 'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
             Library-${{ matrix.targetPlatform }}-
 
-      - name: Unity-Build
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      - name: Unity installieren
+        uses: buildalon/unity-setup@v2
         with:
-          targetPlatform: ${{ matrix.targetPlatform }}
-          buildName: Clunks
-          buildsPath: build
-          buildMethod: Clunks.EditorTools.CIBuild.Build
-          versioning: Custom
-          version: ${{ needs.version.outputs.version }}
-          androidVersionCode: ${{ needs.version.outputs.code }}
-          androidExportType: androidPackage
-          androidKeystoreName: clunks.keystore
-          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          version-file: ProjectSettings/ProjectVersion.txt
+          build-targets: ${{ matrix.targetPlatform }}
+
+      - name: Unity-Lizenz aktivieren (Personal)
+        uses: buildalon/activate-unity-license@v3
+        with:
+          license: personal
+          username: ${{ secrets.UNITY_EMAIL }}
+          password: ${{ secrets.UNITY_PASSWORD }}
+
+      - name: Android-Keystore bereitstellen
+        if: matrix.targetPlatform == 'Android'
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$GITHUB_WORKSPACE/clunks.keystore"; fi
+
+      - name: Zielpfad bestimmen
+        id: out
+        run: |
+          case "$T" in
+            StandaloneWindows64) P="build/$T/Clunks.exe" ;;
+            StandaloneLinux64)   P="build/$T/Clunks.x86_64" ;;
+            StandaloneOSX)       P="build/$T/Clunks.app" ;;
+            Android)             P="build/$T/Clunks.apk" ;;
+            WebGL)               P="build/$T/Clunks" ;;
+          esac
+          echo "path=$P" >> "$GITHUB_OUTPUT"
+
+      - name: Unity-Build
+        uses: buildalon/unity-action@v3
+        env:
+          ANDROID_KEYSTORE_NAME: ${{ matrix.targetPlatform == 'Android' && 'clunks.keystore' || '' }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYALIAS_NAME: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          ANDROID_KEYALIAS_PASS: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          ANDROID_VERSION_CODE: ${{ needs.version.outputs.code }}
+          VERSION: ${{ needs.version.outputs.version }}
+        with:
+          project-path: ${{ github.workspace }}
+          build-target: ${{ matrix.targetPlatform }}
+          log-name: Build-${{ matrix.targetPlatform }}
+          args: >-
+            -quit -batchmode -nographics
+            -executeMethod Clunks.EditorTools.CIBuild.Build
+            -customBuildTarget ${{ matrix.targetPlatform }}
+            -customBuildPath ${{ steps.out.outputs.path }}
+            -buildVersion ${{ needs.version.outputs.version }}
+
+      - name: Keystore entfernen
+        if: always()
+        run: rm -f clunks.keystore
 
       - name: Paketieren
-        env:
-          V: ${{ needs.version.outputs.version }}
-          T: ${{ matrix.targetPlatform }}
         run: |
           set -e
-          sudo chown -R "$USER:$USER" build
+          P="${{ steps.out.outputs.path }}"
+          test -e "$P" || { echo "Build-Ausgabe $P fehlt"; exit 1; }
           mkdir -p dist
           cd "build/$T"
-          ls -la
           case "$T" in
-            StandaloneWindows64) zip -qr "../../dist/Clunks-$V-windows-x64.zip" . ;;
-            StandaloneLinux64)   chmod +x Clunks.x86_64 || true; tar -czf "../../dist/Clunks-$V-linux-x64.tar.gz" . ;;
-            StandaloneOSX)       tar -czf "../../dist/Clunks-$V-macos.tar.gz" Clunks.app ;;
-            Android)             cp ./*.apk "../../dist/Clunks-$V-android.apk" ;;
-            WebGL)               cd Clunks && zip -qr "../../../dist/Clunks-$V-web.zip" . ;;
+            StandaloneWindows64) zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-windows-x64.zip" . -x '*_BurstDebugInformation_DoNotShip*' ;;
+            StandaloneLinux64)   zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-linux-x64.zip" . -x '*_BurstDebugInformation_DoNotShip*' ;;
+            StandaloneOSX)       zip -qry "$GITHUB_WORKSPACE/dist/Clunks-$V-macos-unsigned.zip" Clunks.app ;;
+            Android)             cp Clunks.apk "$GITHUB_WORKSPACE/dist/Clunks-$V-android.apk" ;;
+            WebGL)               cd Clunks && zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-web.zip" . ;;
           esac
-          ls -la ../../dist 2>/dev/null || ls -la ../../../dist
+          ls -la "$GITHUB_WORKSPACE/dist"
 
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ matrix.targetPlatform }}
           path: dist/*
           retention-days: 14
+
+      - name: Unity-Logs hochladen (bei Fehler)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.targetPlatform }}
+          path: |
+            **/*.log
+            ~/.config/unity3d/Unity/Editor.log
+          if-no-files-found: ignore
 
   sign-windows:
     name: Windows signieren
@@ -185,7 +229,7 @@ jobs:
         run: |
           set -e
           mkdir -p dist
-          tar -xzf "in/Clunks-$V-macos.tar.gz"
+          ditto -x -k "in/Clunks-$V-macos-unsigned.zip" .
           chmod -R u+rwX Clunks.app
           chmod +x Clunks.app/Contents/MacOS/*
           xattr -cr Clunks.app
@@ -276,7 +320,11 @@ jobs:
           set -e
           mkdir -p dist
           cp all/release-windows/* all/release-macos/* dist/
-          cp all/build-StandaloneLinux64/* all/build-Android/* all/build-WebGL/* dist/
+          cp all/build-Android/* all/build-WebGL/* dist/
+          # Linux: unter Windows gebaut → Ausführbar-Bit setzen und als tar.gz verpacken
+          mkdir -p linux && unzip -q all/build-StandaloneLinux64/*.zip -d linux
+          chmod +x linux/Clunks.x86_64 || true
+          tar -czf "dist/Clunks-$V-linux-x64.tar.gz" -C linux .
           cd dist
           sha256sum * > SHA256SUMS.txt
           if [ -n "$GPG_KEY" ]; then
