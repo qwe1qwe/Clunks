@@ -43,8 +43,10 @@ jobs:
   build:
     name: Build ${{ matrix.targetPlatform }}
     needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Windows-Runner: Unity Hub installiert sich dort zuverlässiger als unter Linux,
+    # und Unity baut von Windows aus alle Zielplattformen.
+    runs-on: windows-latest
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -57,18 +59,10 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
       T: ${{ matrix.targetPlatform }}
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - name: Speicherplatz freigeben
-        uses: jlumbroso/free-disk-space@v1.3.1
-        with:
-          tool-cache: false
-          android: ${{ matrix.targetPlatform != 'Android' }}
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: false
-
       - uses: actions/checkout@v4
         with:
           lfs: true
@@ -76,9 +70,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: Library
-          key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('Packages/packages-lock.json', 'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
+          key: Library-win-${{ matrix.targetPlatform }}-${{ hashFiles('Packages/packages-lock.json', 'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
-            Library-${{ matrix.targetPlatform }}-
+            Library-win-${{ matrix.targetPlatform }}-
 
       - name: Unity installieren
         uses: buildalon/unity-setup@v2
@@ -98,19 +92,19 @@ jobs:
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$GITHUB_WORKSPACE/clunks.keystore"; fi
+          if ($env:KS_B64) { [IO.File]::WriteAllBytes("$env:GITHUB_WORKSPACE\clunks.keystore", [Convert]::FromBase64String($env:KS_B64)) }
 
       - name: Zielpfad bestimmen
         id: out
         run: |
-          case "$T" in
-            StandaloneWindows64) P="build/$T/Clunks.exe" ;;
-            StandaloneLinux64)   P="build/$T/Clunks.x86_64" ;;
-            StandaloneOSX)       P="build/$T/Clunks.app" ;;
-            Android)             P="build/$T/Clunks.apk" ;;
-            WebGL)               P="build/$T/Clunks" ;;
-          esac
-          echo "path=$P" >> "$GITHUB_OUTPUT"
+          $p = @{
+            StandaloneWindows64 = "build/StandaloneWindows64/Clunks.exe"
+            StandaloneLinux64   = "build/StandaloneLinux64/Clunks.x86_64"
+            StandaloneOSX       = "build/StandaloneOSX/Clunks.app"
+            Android             = "build/Android/Clunks.apk"
+            WebGL               = "build/WebGL/Clunks"
+          }[$env:T]
+          "path=$p" >> $env:GITHUB_OUTPUT
 
       - name: Unity-Build
         uses: buildalon/unity-action@v3
@@ -134,23 +128,26 @@ jobs:
 
       - name: Keystore entfernen
         if: always()
-        run: rm -f clunks.keystore
+        run: Remove-Item -Force -ErrorAction SilentlyContinue clunks.keystore
 
       - name: Paketieren
         run: |
-          set -e
-          P="${{ steps.out.outputs.path }}"
-          test -e "$P" || { echo "Build-Ausgabe $P fehlt"; exit 1; }
-          mkdir -p dist
-          cd "build/$T"
-          case "$T" in
-            StandaloneWindows64) zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-windows-x64.zip" . -x '*_BurstDebugInformation_DoNotShip*' ;;
-            StandaloneLinux64)   zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-linux-x64.zip" . -x '*_BurstDebugInformation_DoNotShip*' ;;
-            StandaloneOSX)       zip -qry "$GITHUB_WORKSPACE/dist/Clunks-$V-macos-unsigned.zip" Clunks.app ;;
-            Android)             cp Clunks.apk "$GITHUB_WORKSPACE/dist/Clunks-$V-android.apk" ;;
-            WebGL)               cd Clunks && zip -qr "$GITHUB_WORKSPACE/dist/Clunks-$V-web.zip" . ;;
-          esac
-          ls -la "$GITHUB_WORKSPACE/dist"
+          $ErrorActionPreference = "Stop"
+          $p = "${{ steps.out.outputs.path }}"
+          if (-not (Test-Path $p)) { throw "Build-Ausgabe $p fehlt" }
+          $dist = "$env:GITHUB_WORKSPACE\dist"
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          Push-Location "build\$env:T"
+          switch ($env:T) {
+            "StandaloneWindows64" { 7z a -tzip "$dist\Clunks-$env:V-windows-x64.zip" * "-xr!*_BurstDebugInformation_DoNotShip*" | Out-Null }
+            "StandaloneLinux64"   { 7z a -tzip "$dist\Clunks-$env:V-linux-x64.zip" * "-xr!*_BurstDebugInformation_DoNotShip*" | Out-Null }
+            "StandaloneOSX"       { 7z a -tzip "$dist\Clunks-$env:V-macos-unsigned.zip" Clunks.app | Out-Null }
+            "Android"             { Copy-Item Clunks.apk "$dist\Clunks-$env:V-android.apk" }
+            "WebGL"               { Push-Location Clunks; 7z a -tzip "$dist\Clunks-$env:V-web.zip" * | Out-Null; Pop-Location }
+          }
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { throw "Packen fehlgeschlagen" }
+          Get-ChildItem $dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -165,7 +162,7 @@ jobs:
           name: logs-${{ matrix.targetPlatform }}
           path: |
             **/*.log
-            ~/.config/unity3d/Unity/Editor.log
+            ~/AppData/Local/Unity/Editor/Editor.log
           if-no-files-found: ignore
 
   sign-windows:

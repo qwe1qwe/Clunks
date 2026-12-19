@@ -234,7 +234,7 @@ GitHub baut dann alle Plattformen, signiert sie, schiebt das Docker-Image in die
 **Hinweise**
 - Ein selbst erstelltes Windows-Zertifikat schützt die Dateien zuverlässig vor Manipulation. Die Windows-SmartScreen-Warnung verschwindet aber erst mit einem gekauften Zertifikat (OV/EV) oder durch Reputation. Wer dir vertraut, kann `clunks-codesign.cer` installieren.
 - Ohne Apple-Developer-Konto (99 $/Jahr) ist die Mac-Version nur ad-hoc signiert. Nutzer öffnen sie beim ersten Start mit *Rechtsklick → Öffnen*.
-- Bei **privaten** Repos zählen Actions-Minuten gegen dein Kontingent, macOS-Minuten mit Faktor 10. Ein kompletter Durchlauf dauert grob 1–2 Stunden Runner-Zeit. Öffentliche Repos sind kostenlos.
+- Bei **privaten** Repos zählen Actions-Minuten gegen dein Kontingent, Windows-Minuten (Unity-Builds) mit Faktor 2, macOS-Minuten mit Faktor 10. Ein kompletter Durchlauf dauert grob 1–2 Stunden Runner-Zeit. Öffentliche Repos sind kostenlos.
 - Das Docker-Image selbst hosten: siehe `docker/compose.yml` und `docker/.env.example`.
 
 ## Android-Build
