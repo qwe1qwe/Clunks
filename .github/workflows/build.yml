@@ -50,12 +50,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        targetPlatform:
-          - StandaloneWindows64
-          - StandaloneLinux64
-          - StandaloneOSX
-          - Android
-          - WebGL
+        include:
+          - targetPlatform: StandaloneWindows64
+            modules: ""
+          - targetPlatform: StandaloneLinux64
+            modules: linux-mono
+          - targetPlatform: StandaloneOSX
+            modules: mac-mono
+          - targetPlatform: Android
+            modules: android
+          - targetPlatform: WebGL
+            modules: webgl
     env:
       V: ${{ needs.version.outputs.version }}
       T: ${{ matrix.targetPlatform }}
@@ -78,7 +83,8 @@ jobs:
         uses: buildalon/unity-setup@v2
         with:
           version-file: ProjectSettings/ProjectVersion.txt
-          build-targets: ${{ matrix.targetPlatform }}
+          # Mac/Linux von Windows aus nur als Mono-Modul (kein IL2CPP)
+          modules: ${{ matrix.modules }}
 
       - name: Unity-Lizenz aktivieren (Personal)
         uses: buildalon/activate-unity-license@v3
@@ -137,17 +143,25 @@ jobs:
           if (-not (Test-Path $p)) { throw "Build-Ausgabe $p fehlt" }
           $dist = "$env:GITHUB_WORKSPACE\dist"
           New-Item -ItemType Directory -Force $dist | Out-Null
-          Push-Location "build\$env:T"
-          switch ($env:T) {
-            "StandaloneWindows64" { 7z a -tzip "$dist\Clunks-$env:V-windows-x64.zip" * "-xr!*_BurstDebugInformation_DoNotShip*" | Out-Null }
-            "StandaloneLinux64"   { 7z a -tzip "$dist\Clunks-$env:V-linux-x64.zip" * "-xr!*_BurstDebugInformation_DoNotShip*" | Out-Null }
-            "StandaloneOSX"       { 7z a -tzip "$dist\Clunks-$env:V-macos-unsigned.zip" Clunks.app | Out-Null }
-            "Android"             { Copy-Item Clunks.apk "$dist\Clunks-$env:V-android.apk" }
-            "WebGL"               { Push-Location Clunks; 7z a -tzip "$dist\Clunks-$env:V-web.zip" * | Out-Null; Pop-Location }
+          function Zip($zip, $dir, [string[]]$what) {
+            Push-Location $dir
+            & 7z a -tzip -y $zip @what -xr!*_BurstDebugInformation_DoNotShip* -xr!*_BackUpThisFolder_ButDontShipItWithYourGame*
+            $rc = $LASTEXITCODE
+            Pop-Location
+            # 7-Zip: 0 = ok, 1 = nur Warnungen, ab 2 = Fehler
+            if ($rc -ge 2) { throw "7-Zip fehlgeschlagen (Exit $rc) für $zip" }
           }
-          Pop-Location
-          if ($LASTEXITCODE -ne 0) { throw "Packen fehlgeschlagen" }
+          $b = "build\$env:T"
+          Get-ChildItem -Force $b | Format-Table Name, Length
+          switch ($env:T) {
+            "StandaloneWindows64" { Zip "$dist\Clunks-$env:V-windows-x64.zip" $b @("*") }
+            "StandaloneLinux64"   { Zip "$dist\Clunks-$env:V-linux-x64.zip" $b @("*") }
+            "StandaloneOSX"       { Zip "$dist\Clunks-$env:V-macos-unsigned.zip" $b @("Clunks.app") }
+            "Android"             { Copy-Item "$b\Clunks.apk" "$dist\Clunks-$env:V-android.apk" }
+            "WebGL"               { Zip "$dist\Clunks-$env:V-web.zip" "$b\Clunks" @("*") }
+          }
           Get-ChildItem $dist
+          exit 0
 
       - uses: actions/upload-artifact@v4
         with:

@@ -40,6 +40,14 @@ namespace Clunks.EditorTools
                 if (!string.IsNullOrEmpty(version) && version != "none") PlayerSettings.bundleVersion = version;
                 if (int.TryParse(code, out int vc)) PlayerSettings.Android.bundleVersionCode = Math.Max(1, vc);
 
+                var group = BuildPipeline.GetBuildTargetGroup(target);
+                if (!BuildPipeline.IsBuildTargetSupported(group, target))
+                    throw new Exception($"Build-Ziel {target} wird von diesem Editor nicht unterstützt – Build-Support-Modul fehlt.");
+
+                // Mac und Linux lassen sich von Windows aus nur mit Mono bauen (IL2CPP bräuchte den jeweiligen Host).
+                if (target == BuildTarget.StandaloneOSX || target == BuildTarget.StandaloneLinux64)
+                    PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+
                 if (target == BuildTarget.Android) ConfigureAndroid();
                 if (target == BuildTarget.WebGL)
                 {
@@ -57,13 +65,17 @@ namespace Clunks.EditorTools
                     scenes = scenes,
                     locationPathName = path,
                     target = target,
-                    targetGroup = BuildPipeline.GetBuildTargetGroup(target),
+                    targetGroup = group,
                     options = BuildOptions.None
                 };
                 Debug.Log($"[CIBuild] {target} → {path}  (Version {PlayerSettings.bundleVersion})");
                 var report = BuildPipeline.BuildPlayer(options);
                 var sum = report.summary;
                 Debug.Log($"[CIBuild] Ergebnis: {sum.result}, {sum.totalErrors} Fehler, {sum.totalSize / (1024 * 1024)} MB, {sum.totalTime}");
+                foreach (var step in report.steps)
+                    foreach (var m in step.messages)
+                        if (m.type == LogType.Error || m.type == LogType.Exception)
+                            Debug.Log($"[CIBuild] FEHLER ({step.name}): {m.content}");
                 if (Application.isBatchMode) EditorApplication.Exit(sum.result == BuildResult.Succeeded ? 0 : 1);
             }
             catch (Exception e)
