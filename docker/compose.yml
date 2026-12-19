@@ -1,0 +1,7 @@
+# Clunks im Browser selbst hosten (z. B. hinter Nginx Proxy Manager – Relay-Onlinespiel braucht HTTPS).
+services:
+  clunks:
+    image: ghcr.io/${GH_OWNER}/clunks:${CLUNKS_TAG}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT}:80"

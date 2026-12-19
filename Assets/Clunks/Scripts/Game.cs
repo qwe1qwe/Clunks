@@ -1,0 +1,1035 @@
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace Clunks
+{
+    /// <summary>
+    /// Zentrale Steuerung: Menüs, Verbindung, Match-Darstellung und Eingaben.
+    /// Wird automatisch von <see cref="Bootstrap"/> erzeugt – keine Szene nötig.
+    /// </summary>
+    public partial class Game : MonoBehaviour
+    {
+        enum UiState { Menu, Browse, Connecting, Lobby, Match }
+        UiState ui = UiState.Menu;
+
+        Net net;
+        readonly LanDiscovery disc = new LanDiscovery();
+        Server server;
+
+        // Lobby-Spiegel auf Clients
+        readonly List<TeamState> cTeams = new List<TeamState>();
+        ModConfig cCfg = ModConfig.Default();
+        readonly List<int> barIdx = new List<int>();
+        bool cInMatch;
+
+        public WorldState World { get; private set; }
+        public ScrapTerrain Terrain { get; private set; }
+        WorldView view;
+        Backdrop backdrop;
+        Fx fx;
+        CameraRig rig;
+
+        string playerName = "Schrotti";
+        string joinIp = "192.168.";
+        string status = "";
+        string localName2 = "Spieler 2";
+        string connectTarget = "";
+        string localIps = "";
+        string joinCode = "";        // Online: Code zum Beitreten
+        string hostCode = "";        // Online: eigener Code als Host
+        bool netBusy;
+        bool touchUi;
+        bool paused;
+
+        // Match-UI
+        int lastActive = -2, lastTurn = -1;
+        string banner = "";
+        Color bannerCol = Color.white;
+        float bannerUntil;
+
+        struct FloatText
+        {
+            public Vector2 Pos;
+            public string Text;
+            public Color Col;
+            public float T;
+        }
+        readonly List<FloatText> floats = new List<FloatText>();
+
+        // Eingabe
+        readonly List<TouchPt> ptrs = new List<TouchPt>();
+        readonly List<TouchPt> freePtrs = new List<TouchPt>();
+        readonly Dictionary<int, Vector2> ptrPrev = new Dictionary<int, Vector2>();
+        readonly Dictionary<int, bool> ptrUi = new Dictionary<int, bool>();
+        readonly List<int> tmpIds = new List<int>();
+        float pinchPrev;
+        bool wheelUsed;
+        bool lastAcidRising;
+        int lastWeaponShown = -1;
+        float weaponInfoUntil;
+        Vector2 drownPos;
+        float drownFocusUntil;
+        Vector2 lastMouse, lastPanMouse;
+        bool mouseFiring;
+        sbyte sMove, sAim;
+        bool sFire;
+        float lastSend;
+
+        class HudBtn
+        {
+            public Rect R;
+            public bool Held, Pressed, Visible;
+        }
+        HudBtn bLeft, bRight, bUp, bDown, bFire, bJump, bMenu, bWeapons;
+        bool weaponMenu;                 // Waffenauswahl offen (Rechtsklick / Waffen-Knopf)
+        Vector2 rmbStart;
+        bool rmbDrag, rmbWasHeld;
+        HudBtn[] bWeap;
+        Rect teamPanel;
+
+        float sc = 1f;
+        const float VH = 720f;
+        float VW => Screen.width / sc;
+
+        public bool IsHost => server != null;
+        List<TeamState> LobbyTeams => server != null ? server.LobbyTeams : cTeams;
+        ModConfig LobbyCfg => server != null ? server.Cfg : cCfg;
+        bool LobbyInMatch => server != null ? server.InMatch : cInMatch;
+
+
+        // Stahlträger-Ziel, Kamera-Fokus, Tippen
+        Vector2 localTarget;
+        bool localHasTarget;
+        Vector2 focusPos;
+        float focusUntil;
+        float bubbleT;
+        readonly Dictionary<int, Vector2> ptrStart = new Dictionary<int, Vector2>();
+        readonly Dictionary<int, bool> ptrMoved = new Dictionary<int, bool>();
+        readonly List<Vector2> taps = new List<Vector2>();
+
+        // =====================================================================
+        // Lebenszyklus
+        // =====================================================================
+
+        void Start()
+        {
+            InputBridge.Init();
+            playerName = PlayerPrefs.GetString("sb_name", "Schrotti" + Random.Range(10, 99));
+            joinIp = PlayerPrefs.GetString("sb_ip", "192.168.");
+            touchUi = PlayerPrefs.GetInt("sb_touch", Application.isMobilePlatform ? 1 : 0) == 1;
+
+            net = gameObject.AddComponent<Net>();
+            net.ServerReceived = (id, d) => { if (server != null) server.Handle(id, d); };
+            net.ServerClientConnected = id => { if (server != null) server.OnClientConnected(id); };
+            net.ServerClientDisconnected = id => { if (server != null) server.OnClientDisconnected(id); };
+            net.ClientReceived = HandleFromServer;
+            net.ClientConnected = () =>
+            {
+                ui = UiState.Lobby;
+                net.SendToServer(MsgIO.Build(MsgType.Hello, w => w.Write(playerName)));
+            };
+            net.ClientDisconnected = reason =>
+            {
+                if (server == null && ui != UiState.Menu)
+                {
+                    Leave();
+                    status = reason;
+                }
+            };
+
+            rig = new CameraRig();
+            fx = new Fx { Rig = rig };
+            backdrop = new Backdrop(rig.Cam);
+
+            disc.ServerInfo = () =>
+                MsgIO.Clean(playerName) + "|" + Defs.GamePort + "|" + (server != null ? server.Players.Count : 1) + "|" + (server != null && server.InMatch ? "1" : "0");
+
+            bLeft = new HudBtn(); bRight = new HudBtn(); bUp = new HudBtn(); bDown = new HudBtn();
+            bFire = new HudBtn(); bJump = new HudBtn(); bMenu = new HudBtn(); bWeapons = new HudBtn();
+            bWeap = new HudBtn[Defs.Weapons.Length];
+            for (int i = 0; i < bWeap.Length; i++) bWeap[i] = new HudBtn();
+        }
+
+        void OnApplicationQuit()
+        {
+            disc.Stop();
+            if (net != null) net.Shutdown();
+        }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            sc = Screen.height / VH;
+
+            disc.Update();
+            if (server != null) server.Update(dt);
+
+            GatherPointers();
+
+            bool inMatch = ui == UiState.Match && World != null && view != null;
+            if (inMatch) UpdateMatch(dt);
+            else rig.Follow(new Vector2(75f + Mathf.Sin(Time.time * 0.05f) * 45f, 30f));
+
+            if (view != null) view.Update(dt, Time.time);
+            if (inMatch) CameraFollow();
+
+            rig.Update(dt);
+            backdrop.Update(rig, World != null ? World.AcidLevel : Defs.AcidStart, Time.time);
+            fx.Update(dt);
+
+            for (int i = floats.Count - 1; i >= 0; i--)
+            {
+                var f = floats[i];
+                f.T += dt;
+                f.Pos += new Vector2(0f, dt * 0.9f);
+                if (f.T > 1.6f) floats.RemoveAt(i);
+                else floats[i] = f;
+            }
+
+            if (InputBridge.Down(K.Escape) && ui == UiState.Match)
+            {
+                if (weaponMenu) weaponMenu = false;
+                else paused = !paused;
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (Terrain != null) Terrain.Flush();
+        }
+
+        // =====================================================================
+        // Verbindung
+        // =====================================================================
+
+        void SaveName()
+        {
+            playerName = MsgIO.Clean(playerName);
+            PlayerPrefs.SetString("sb_name", playerName);
+        }
+
+        void HostGame(bool hotseat)
+        {
+            SaveName();
+            status = "";
+            if (net.Busy) { status = "Netzwerk fährt noch herunter – bitte gleich nochmal versuchen."; return; }
+            hostCode = "";
+            if (hotseat)
+            {
+                // Hot-Seat braucht kein Netzwerk – läuft so auch im Browser
+                net.StartOffline();
+                server = new Server(this, net, playerName);
+                server.AddTeam(net.LocalId, localName2);
+                ui = UiState.Lobby;
+                return;
+            }
+            if (!net.StartHost(Defs.GamePort)) { status = "Host-Start fehlgeschlagen (Port 7777 belegt?)."; return; }
+            server = new Server(this, net, playerName);
+            disc.StartServer();
+            localIps = LanDiscovery.LocalIPv4List();
+            ui = UiState.Lobby;
+        }
+
+        async void HostOnline()
+        {
+            SaveName();
+            status = "";
+            if (net.Busy || netBusy) { status = "Bitte kurz warten …"; return; }
+            netBusy = true;
+            connectTarget = "Unity Relay";
+            ui = UiState.Connecting;
+            try
+            {
+                string code = await net.StartRelayHost(Defs.MaxTeams - 1);
+                if (string.IsNullOrEmpty(code)) throw new System.Exception("Host konnte nicht gestartet werden.");
+                hostCode = code;
+                server = new Server(this, net, playerName);
+                localIps = "";
+                ui = UiState.Lobby;
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("Relay-Host: " + e);
+                net.Shutdown();
+                ui = UiState.Menu;
+                status = "Online-Hosting fehlgeschlagen: " + e.Message + "  (Projekt mit Unity Cloud verknüpft und Relay aktiviert? Siehe README)";
+            }
+            netBusy = false;
+        }
+
+        async void JoinOnline(string code)
+        {
+            SaveName();
+            status = "";
+            if (string.IsNullOrWhiteSpace(code)) { status = "Bitte den Code des Hosts eingeben."; return; }
+            if (net.Busy || netBusy) { status = "Bitte kurz warten …"; return; }
+            netBusy = true;
+            disc.Stop();
+            connectTarget = "Code " + code.Trim().ToUpperInvariant();
+            ui = UiState.Connecting;
+            try
+            {
+                if (!await net.StartRelayClient(code)) throw new System.Exception("Client konnte nicht gestartet werden.");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("Relay-Join: " + e);
+                net.Shutdown();
+                ui = UiState.Menu;
+                status = "Beitreten fehlgeschlagen: " + e.Message;
+            }
+            netBusy = false;
+        }
+
+        void Join(string ip, ushort port)
+        {
+            SaveName();
+            status = "";
+            if (string.IsNullOrWhiteSpace(ip)) return;
+            ip = ip.Trim();
+            PlayerPrefs.SetString("sb_ip", ip);
+            if (net.Busy) { status = "Netzwerk fährt noch herunter – bitte gleich nochmal versuchen."; return; }
+            disc.Stop();
+            if (!net.StartClient(ip, port))
+            {
+                status = "Verbindung konnte nicht gestartet werden (IP prüfen).";
+                ui = UiState.Menu;
+                return;
+            }
+            connectTarget = ip;
+            ui = UiState.Connecting;
+        }
+
+        void Leave()
+        {
+            net.Shutdown();
+            server = null;
+            EndMatchLocal();
+            disc.Stop();
+            cTeams.Clear();
+            cInMatch = false;
+            paused = false;
+            hostCode = "";
+            ui = UiState.Menu;
+        }
+
+        // =====================================================================
+        // Nachrichten vom Server
+        // =====================================================================
+
+        void HandleFromServer(byte[] data)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new BinaryReader(ms))
+                {
+                    var t = (MsgType)r.ReadByte();
+                    switch (t)
+                    {
+                        case MsgType.Lobby:
+                            ReadLobby(r);
+                            if (!cInMatch && World != null) EndMatchLocal();
+                            if (World == null && ui != UiState.Menu) ui = UiState.Lobby;
+                            break;
+                        case MsgType.MatchStart:
+                            BeginMatchLocal(WorldState.ReadStart(r), null);
+                            break;
+                        case MsgType.Snapshot:
+                            if (World != null) World.ReadSnapshot(r);
+                            break;
+                        default:
+                            HandleEvent(t, r);
+                            break;
+                    }
+                }
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("HandleFromServer: " + e);
+            }
+        }
+
+        void ReadLobby(BinaryReader r)
+        {
+            cInMatch = r.ReadBoolean();
+            string json = r.ReadString();
+            try { cCfg = ModConfig.FromJson(json); } catch { }
+            int n = r.ReadByte();
+            cTeams.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                var t = new TeamState();
+                t.Id = r.ReadByte();
+                t.Owner = r.ReadUInt64();
+                t.Name = r.ReadString();
+                t.ColorIdx = r.ReadByte();
+                t.Gear = (GearId)r.ReadByte();
+                cTeams.Add(t);
+            }
+        }
+
+        /// <summary>Vom Server (Host) für lokale Effekte aufgerufen.</summary>
+        public void HandleServerEvent(byte[] data)
+        {
+            using (var ms = new MemoryStream(data))
+            using (var r = new BinaryReader(ms))
+            {
+                var t = (MsgType)r.ReadByte();
+                HandleEvent(t, r);
+            }
+        }
+
+        void HandleEvent(MsgType t, BinaryReader r)
+        {
+            switch (t)
+            {
+                case MsgType.EvExplosion:
+                {
+                    int cx = r.ReadInt32();
+                    int cy = r.ReadInt32();
+                    int rad = r.ReadInt16();
+                    byte style = r.ReadByte();
+                    if (server == null && Terrain != null)
+                    {
+                        Terrain.Carve(cx, cy, rad);
+                        if (World != null) World.Carves.Add(new Vector3Int(cx, cy, rad));
+                    }
+                    Vector2 ep = new Vector2(cx, cy) / Defs.PPU;
+                    fx.Explosion(ep, rad / Defs.PPU, style);
+                    if (style != 4 && style != 1) { focusPos = ep; focusUntil = Time.time + 2.2f; }
+                    else if (style == 1 && Time.time > focusUntil) { focusPos = ep; focusUntil = Time.time + 1.2f; }
+                    break;
+                }
+                case MsgType.EvBuild:
+                {
+                    int cx = r.ReadInt32();
+                    int cy = r.ReadInt32();
+                    int ang = r.ReadByte();
+                    if (server == null && Terrain != null)
+                    {
+                        Terrain.Build(cx, cy, ang);
+                        if (World != null) World.Carves.Add(new Vector3Int(cx, cy, -(ang + 1)));
+                    }
+                    Vector2 bp = new Vector2(cx, cy) / Defs.PPU;
+                    Vector2 bd = Defs.GirderDir(ang) * (Defs.GirderLen / Defs.PPU * 0.5f);
+                    fx.Sparks(bp - bd, 6, 5f);
+                    fx.Sparks(bp + bd, 6, 5f);
+                    fx.Smoke(bp, 1.2f);
+                    if (rig != null) rig.Shake(0.12f);
+                    break;
+                }
+                case MsgType.EvZap:
+                {
+                    int n = r.ReadByte();
+                    var pts = new List<Vector2>();
+                    for (int i = 0; i < n; i++) pts.Add(r.ReadV2() / Defs.PPU);
+                    fx.Zap(pts);
+                    if (pts.Count > 1) { focusPos = pts[pts.Count - 1]; focusUntil = Time.time + 1.6f; }
+                    break;
+                }
+                case MsgType.EvDamage:
+                {
+                    int id = r.ReadByte();
+                    int amt = r.ReadInt16();
+                    if (World == null) break;
+                    Vector2 pos = view != null ? view.BotRenderPos(id) : (World.Bot(id) != null ? World.Bot(id).Pos : Vector2.zero);
+                    floats.Add(new FloatText
+                    {
+                        Pos = (Vector2)Defs.ToWorld(pos) + new Vector2(0f, 2.2f),
+                        Text = amt > 0 ? "-" + amt : "+" + (-amt),
+                        Col = amt > 0 ? new Color(1f, 0.35f, 0.3f) : new Color(0.4f, 1f, 0.45f),
+                        T = 0f
+                    });
+                    break;
+                }
+                case MsgType.EvSplash:
+                {
+                    var p = r.ReadV2();
+                    fx.Splash(p / Defs.PPU);
+                    if (World != null && World.AcidRising)
+                    {
+                        drownPos = p / Defs.PPU;
+                        drownFocusUntil = Time.time + 1.3f;
+                    }
+                    break;
+                }
+                case MsgType.EvTracer:
+                {
+                    var a = r.ReadV2();
+                    var b = r.ReadV2();
+                    fx.Tracer(a / Defs.PPU, b / Defs.PPU);
+                    break;
+                }
+                case MsgType.EvWhack:
+                {
+                    var p = r.ReadV2();
+                    sbyte f = r.ReadSByte();
+                    fx.Whack(p / Defs.PPU, f);
+                    break;
+                }
+            }
+        }
+
+        // =====================================================================
+        // Match lokal starten / beenden
+        // =====================================================================
+
+        public void BeginMatchLocal(WorldState ws, ScrapTerrain t)
+        {
+            EndMatchLocal();
+            World = ws;
+            Defs.Apply(ws.Cfg);
+            if (t == null)
+            {
+                t = new ScrapTerrain(Defs.MapW, Defs.MapH);
+                t.Generate(ws.Seed, ws.MapStyle, ws.Cfg.map);
+                foreach (var c in ws.Carves)
+                {
+                    if (c.z > 0) t.Carve(c.x, c.y, c.z);
+                    else t.Build(c.x, c.y, -c.z - 1);
+                }
+            }
+            Terrain = t;
+            Terrain.BuildVisual();
+            view = new WorldView(ws, t, fx);
+            lastActive = -2;
+            lastTurn = -1;
+            paused = false;
+            focusUntil = 0f;
+            localHasTarget = false;
+            bWeap = new HudBtn[Defs.WeaponCount];
+            for (int i = 0; i < bWeap.Length; i++) bWeap[i] = new HudBtn();
+            barIdx.Clear();
+            for (int i = 0; i < ws.WeaponEnabled.Length && i < bWeap.Length; i++) if (ws.WeaponEnabled[i]) barIdx.Add(i);
+            floats.Clear();
+            rig.SnapTo(new Vector2(Defs.MapW / 2f / Defs.PPU, 32f));
+            rig.TargetSize = 16f;
+            rig.MaxSize = Mathf.Max(40f, Defs.MapH / Defs.PPU * 0.75f);
+            ui = UiState.Match;
+        }
+
+        public void EndMatchLocal()
+        {
+            if (view != null) { view.Destroy(); view = null; }
+            if (rig != null) { rig.AutoMin = 0f; rig.OverrideSize = 0f; }
+            if (Terrain != null) { Terrain.DestroyVisual(); Terrain = null; }
+            World = null;
+            floats.Clear();
+            fx.Clear();
+            if (ui == UiState.Match) ui = UiState.Lobby;
+        }
+
+        // =====================================================================
+        // Match-Eingabe
+        // =====================================================================
+
+        bool IsMine(TeamState t) => t != null && t.Owner == net.LocalId;
+
+        bool IsMyTurn()
+        {
+            var w = World;
+            if (w == null) return false;
+            var a = w.Active;
+            if (a == null || !a.Alive) return false;
+            if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return false;
+            return IsMine(w.ActiveTeam);
+        }
+
+        Vector2 ToV(Vector2 screen) => new Vector2(screen.x / sc, (Screen.height - screen.y) / sc);
+
+        void GatherPointers()
+        {
+            ptrs.Clear();
+            InputBridge.Touches(ptrs);
+            if (ptrs.Count == 0 && InputBridge.HasMouse && InputBridge.MouseHeld(0))
+                ptrs.Add(new TouchPt { Id = -1, Screen = InputBridge.MousePos, Began = InputBridge.MouseDown(0) });
+
+            taps.Clear();
+            foreach (var p in ptrs)
+            {
+                if (p.Began || !ptrUi.ContainsKey(p.Id))
+                {
+                    ptrUi[p.Id] = OverHud(ToV(p.Screen));
+                    ptrStart[p.Id] = p.Screen;
+                    ptrMoved[p.Id] = false;
+                }
+                Vector2 st;
+                if (ptrStart.TryGetValue(p.Id, out st) && (p.Screen - st).sqrMagnitude > 18f * 18f * sc * sc)
+                    ptrMoved[p.Id] = true;
+            }
+
+            tmpIds.Clear();
+            foreach (var kv in ptrUi)
+            {
+                bool present = false;
+                foreach (var p in ptrs) if (p.Id == kv.Key) { present = true; break; }
+                if (!present) tmpIds.Add(kv.Key);
+            }
+            foreach (var id in tmpIds)
+            {
+                // Losgelassen ohne Ziehen und nicht auf der UI = Tippen in die Welt
+                bool moved, onUi;
+                Vector2 last;
+                if (ptrUi.TryGetValue(id, out onUi) && !onUi && ptrMoved.TryGetValue(id, out moved) && !moved
+                    && ptrPrev.TryGetValue(id, out last))
+                    taps.Add(last);
+                ptrUi.Remove(id);
+                ptrStart.Remove(id);
+                ptrMoved.Remove(id);
+            }
+        }
+
+        bool OverHud(Vector2 v)
+        {
+            if (ui != UiState.Match) return true;
+            if (paused) return true;
+            if (World != null && World.Phase == Phase.GameOver) return true;
+            if (teamPanel.Contains(v)) return true;
+            if (bMenu.Visible && bMenu.R.Contains(v)) return true;
+            HudBtn[] all = { bLeft, bRight, bUp, bDown, bFire, bJump, bWeapons };
+            foreach (var b in all) if (b.Visible && b.R.Contains(v)) return true;
+            foreach (var b in bWeap) if (b.Visible && b.R.Contains(v)) return true;
+            return false;
+        }
+
+        void LayoutHud()
+        {
+            var w = World;
+            float W = VW;
+            bool my = IsMyTurn() && !paused;
+            bool turn = w.Phase == Phase.Turn && !w.HasFired;
+            bool showTouch = touchUi && my;
+
+            bLeft.R = new Rect(24, VH - 150, 120, 120);
+            bRight.R = new Rect(156, VH - 150, 120, 120);
+            bFire.R = new Rect(W - 184, VH - 184, 160, 160);
+            bJump.R = new Rect(W - 330, VH - 134, 130, 110);
+            bUp.R = new Rect(W - 150, VH - 390, 120, 90);
+            bDown.R = new Rect(W - 150, VH - 292, 120, 90);
+            bMenu.R = new Rect(W - 86, 12, 74, 52);
+            bWeapons.R = new Rect(W - 330, VH - 250, 130, 100);
+
+            bLeft.Visible = bRight.Visible = bJump.Visible = showTouch;
+            bUp.Visible = bDown.Visible = bFire.Visible = showTouch && turn;
+            bMenu.Visible = true;
+            bWeapons.Visible = showTouch && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
+
+            // Waffenleiste: am PC unten in einer Reihe, mit Touch oben (ggf. zweireihig)
+            int n = Mathf.Max(1, barIdx.Count);
+            float bw = 74f, bh = 58f, gap = 5f;
+            float areaX = 20f, areaW = W - 40f, y0 = VH - bh - 34f;
+            if (touchUi) { areaX = 270f; areaW = W - 270f - 100f; y0 = 172f; }
+            int perRow = Mathf.Max(1, Mathf.FloorToInt((areaW + gap) / (bw + gap)));
+            perRow = Mathf.Min(perRow, n);
+            int rows = (n + perRow - 1) / perRow;
+            if (!touchUi) y0 -= (rows - 1) * (bh + gap);
+            if (!(my && turn)) weaponMenu = false;
+            bool weapVis = weaponMenu && my && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
+            foreach (var b in bWeap) b.Visible = false;
+            for (int i = 0; i < barIdx.Count; i++)
+            {
+                int row = i / perRow, col = i % perRow;
+                int inRow = Mathf.Min(perRow, n - row * perRow);
+                float rowW = inRow * bw + (inRow - 1) * gap;
+                float x0 = areaX + (areaW - rowW) / 2f;
+                var b = bWeap[barIdx[i]];
+                b.R = new Rect(x0 + col * (bw + gap), y0 + row * (bh + gap), bw, bh);
+                b.Visible = weapVis;
+            }
+
+            int teams = w.Teams.Count;
+            teamPanel = new Rect(10, 10, 250, 14 + teams * 34);
+        }
+
+        void UpdateButtons()
+        {
+            HudBtn[] all = { bLeft, bRight, bUp, bDown, bFire, bJump, bMenu, bWeapons };
+            foreach (var b in all) UpdateBtn(b);
+            foreach (var b in bWeap) UpdateBtn(b);
+        }
+
+        void UpdateBtn(HudBtn b)
+        {
+            bool held = false;
+            if (b.Visible)
+            {
+                foreach (var p in ptrs)
+                {
+                    bool onUi;
+                    if (ptrUi.TryGetValue(p.Id, out onUi) && onUi && b.R.Contains(ToV(p.Screen))) { held = true; break; }
+                }
+            }
+            b.Pressed = held && !b.Held;
+            b.Held = held;
+        }
+
+        void UpdateMatch(float dt)
+        {
+            var w = World;
+
+            if (w.ActiveBot != lastActive || w.TurnNumber != lastTurn)
+            {
+                lastActive = w.ActiveBot;
+                lastTurn = w.TurnNumber;
+                localHasTarget = false;
+                var a0 = w.Active;
+                var t0 = w.ActiveTeam;
+                if (a0 != null && t0 != null && w.Phase == Phase.Turn)
+                {
+                    // Hot-Seat: immer mit Spielername, damit klar ist, wer ans Gerät muss
+                    bool hotseatOrMine = IsMine(t0);
+                    banner = hotseatOrMine ? "Du bist dran, " + t0.Name + "!" : t0.Name + " ist dran";
+                    bannerCol = t0.Color;
+                    bannerUntil = Time.time + 2.4f;
+                }
+            }
+
+            // Waffe gewechselt (eigener Zug): kurz Infotafel zeigen
+            if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired)
+            {
+                if ((int)w.Weapon != lastWeaponShown)
+                {
+                    if (lastWeaponShown >= 0) weaponInfoUntil = Time.time + 3f;
+                    lastWeaponShown = (int)w.Weapon;
+                }
+            }
+            else lastWeaponShown = -1;
+
+            if (w.AcidRising && !lastAcidRising)
+            {
+                banner = "Die Säure steigt!";
+                bannerCol = new Color(0.6f, 1f, 0.3f);
+                bannerUntil = Time.time + 2.5f;
+                if (rig != null) rig.Shake(0.2f);
+            }
+            lastAcidRising = w.AcidRising;
+
+            LayoutHud();
+            UpdateButtons();
+            if (bMenu.Pressed) paused = !paused;
+            if (bWeapons.Pressed) weaponMenu = !weaponMenu;
+
+            // Rechtsklick ohne Ziehen = Waffenauswahl auf/zu (Ziehen mit Rechts = Kamera schwenken)
+            if (InputBridge.HasMouse)
+            {
+                bool rmb = InputBridge.MouseHeld(1);
+                Vector2 mp = InputBridge.MousePos;
+                if (rmb && !rmbWasHeld) { rmbStart = mp; rmbDrag = false; }
+                if (rmb && (mp - rmbStart).sqrMagnitude > 64f) rmbDrag = true;
+                if (!rmb && rmbWasHeld && !rmbDrag && IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && !paused)
+                    weaponMenu = !weaponMenu;
+                rmbWasHeld = rmb;
+            }
+
+            bool my = IsMyTurn();
+            bool act = my && !paused;
+            var a = w.Active;
+            int move = 0, aim = 0, weap = -1, rotate = 0;
+            wheelUsed = false;
+            bool targetChanged = false;
+            bool fire = false, jump = false, hasAbs = false;
+            float absAim = 0f;
+            sbyte absF = 1;
+
+            if (act)
+            {
+                bool targetMode = (w.Weapon == WeaponId.ScrapRain) && w.Phase == Phase.Turn && !w.HasFired;
+                if (!targetMode && (InputBridge.Held(K.Left) || bLeft.Held)) move -= 1;
+                if (!targetMode && (InputBridge.Held(K.Right) || bRight.Held)) move += 1;
+                bool building = w.Weapon == WeaponId.Girder && w.Phase == Phase.Turn && !w.HasFired;
+                bool craning = w.Weapon == WeaponId.ScrapRain && w.Phase == Phase.Turn && !w.HasFired;
+                if (craning)
+                {
+                    // Kran: WASD/Pfeile/Touch-Tasten verschieben das Ziel, Leertaste wechselt die Richtung
+                    if (!localHasTarget && a != null)
+                    {
+                        localTarget = view.BotRenderPos(w.ActiveBot) + new Vector2(a.Facing * 200f, 0f);
+                        localHasTarget = true;
+                    }
+                    Vector2 d = Vector2.zero;
+                    if (InputBridge.Held(K.Left) || bLeft.Held) d.x -= 1f;
+                    if (InputBridge.Held(K.Right) || bRight.Held) d.x += 1f;
+                    if (InputBridge.Held(K.Up) || bUp.Held) d.y += 1f;
+                    if (InputBridge.Held(K.Down) || bDown.Held) d.y -= 1f;
+                    if (d != Vector2.zero)
+                    {
+                        localTarget += d * 420f * dt;
+                        rig.Follow(Defs.ToWorld(localTarget));
+                        rig.ReleaseManual();
+                    }
+                    localTarget = new Vector2(Mathf.Clamp(localTarget.x, 20f, Defs.MapW - 20f), Mathf.Clamp(localTarget.y, 0f, Defs.MapH));
+                    targetChanged = true;
+                    foreach (var tp in taps) localTarget = rig.ScreenToWorld(tp) * Defs.PPU;
+                    if (InputBridge.Down(K.Jump) || bJump.Pressed) rotate = 1;
+                }
+                else if (building)
+                {
+                    // Bei Stahlträgern drehen hoch/runter den Träger statt zu zielen
+                    if (InputBridge.Down(K.Up) || bUp.Pressed) rotate = 1;
+                    if (InputBridge.Down(K.Down) || bDown.Pressed) rotate = -1;
+                    if (!localHasTarget && a != null)
+                    {
+                        localTarget = view.BotRenderPos(w.ActiveBot) + new Vector2(a.Facing * 60f, 24f);
+                        localHasTarget = true;
+                        targetChanged = true;
+                    }
+                    foreach (var tp in taps)
+                    {
+                        localTarget = rig.ScreenToWorld(tp) * Defs.PPU;
+                        targetChanged = true;
+                    }
+                }
+                else
+                {
+                    if (InputBridge.Held(K.Up) || bUp.Held) aim += 1;
+                    if (InputBridge.Held(K.Down) || bDown.Held) aim -= 1;
+                }
+                fire = InputBridge.Held(K.Fire) || bFire.Held;
+                jump = !craning && (InputBridge.Down(K.Jump) || bJump.Pressed);
+                for (int i = 0; i < barIdx.Count; i++)
+                {
+                    bool key = i < 10 && InputBridge.Down((K)((int)K.W1 + i));
+                    if (key || bWeap[barIdx[i]].Pressed) { weap = barIdx[i]; if (bWeap[barIdx[i]].Pressed) weaponMenu = false; }
+                }
+                if (InputBridge.Down(K.Next)) weap = CycleWeapon(w, +1);
+                if (InputBridge.Down(K.Prev)) weap = CycleWeapon(w, -1);
+                // Mausrad: bei offener Waffenauswahl Waffe wechseln, sonst zoomen
+                if (weaponMenu && InputBridge.HasMouse && w.Phase == Phase.Turn && !w.HasFired && !w.Charging
+                    && !w.JetActive && w.TorchTime <= 0f)
+                {
+                    float sw = InputBridge.Scroll;
+                    if (sw > 0.01f) weap = CycleWeapon(w, -1);
+                    else if (sw < -0.01f) weap = CycleWeapon(w, +1);
+                    wheelUsed = Mathf.Abs(sw) > 0.01f;
+                }
+
+                if (InputBridge.HasMouse)
+                {
+                    Vector2 m = InputBridge.MousePos;
+                    bool overUi = OverHud(ToV(m));
+                    if (InputBridge.MouseDown(0) && !overUi) mouseFiring = true;
+                    if (!InputBridge.MouseHeld(0)) mouseFiring = false;
+                    if (mouseFiring) fire = true;
+                    if ((building || craning) && !overUi && (m - lastMouse).sqrMagnitude > 4f)
+                    {
+                        localTarget = rig.ScreenToWorld(m) * Defs.PPU;
+                        localHasTarget = true;
+                        targetChanged = true;
+                    }
+                    else if ((m - lastMouse).sqrMagnitude > 4f && !overUi && a != null && w.Phase == Phase.Turn)
+                    {
+                        Vector2 wp = rig.ScreenToWorld(m) * Defs.PPU;
+                        Vector2 d = wp - view.BotRenderPos(w.ActiveBot);
+                        if (d.sqrMagnitude > 64f)
+                        {
+                            absF = (sbyte)(d.x >= 0f ? 1 : -1);
+                            absAim = Mathf.Clamp(Mathf.Atan2(d.y, Mathf.Abs(d.x)) * Mathf.Rad2Deg, Defs.AimMin, Defs.AimMax);
+                            hasAbs = true;
+                        }
+                    }
+                }
+                if (move != 0 || fire) rig.ReleaseManual();
+            }
+            else mouseFiring = false;
+            lastMouse = InputBridge.MousePos;
+
+            SendIntent(my, move, aim, fire, jump, weap, hasAbs, absAim, absF, targetChanged);
+            if (my && rotate != 0)
+            {
+                sbyte rd = (sbyte)rotate;
+                net.SendToServer(MsgIO.Build(MsgType.CmdRotate, wr => wr.Write(rd)));
+            }
+            CameraControls();
+            UpdateGhost();
+
+            // Säureblasen
+            bubbleT -= dt;
+            if (bubbleT <= 0f)
+            {
+                bubbleT = 0.12f;
+                float ax = rig.Pos.x + Random.Range(-rig.HalfW, rig.HalfW);
+                fx.Bubble(new Vector2(ax, w.AcidLevel / Defs.PPU + Random.Range(-0.3f, 0.15f)));
+            }
+        }
+
+        int CycleWeapon(WorldState w, int dir)
+        {
+            var t = w.ActiveTeam;
+            int n = Defs.WeaponCount;
+            int cur = (int)w.Weapon;
+            for (int k = 1; k <= n; k++)
+            {
+                int i = ((cur + dir * k) % n + n) % n;
+                if (w.WeaponEnabled[i] && (t == null || Defs.HasAmmo(t, i))) return i;
+            }
+            return cur;
+        }
+
+        void UpdateGhost()
+        {
+            var w = World;
+            var a = w.Active;
+            bool craneShow = a != null && a.Alive && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.ScrapRain;
+            if (craneShow)
+            {
+                Vector2 cp = IsMyTurn() ? localTarget : w.Target;
+                view.SetCraneMarker(IsMyTurn() ? localHasTarget : w.HasTarget, cp, w.RainDir);
+            }
+            else view.SetCraneMarker(false, Vector2.zero, 1);
+            bool show = a != null && a.Alive && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.Girder;
+            if (!show) { view.SetGhost(false, Vector2.zero, 0, false); if (!IsMyTurn()) localHasTarget = false; return; }
+            Vector2 pos;
+            if (IsMyTurn()) { if (!localHasTarget) { view.SetGhost(false, Vector2.zero, 0, false); return; } pos = localTarget; }
+            else { if (!w.HasTarget) { view.SetGhost(false, Vector2.zero, 0, false); return; } pos = w.Target; }
+            pos = new Vector2(Mathf.Round(pos.x), Mathf.Round(pos.y));
+            view.SetGhost(true, pos, w.BuildAngle, w.GirderFits(pos, w.BuildAngle, a.Pos));
+        }
+
+        void SendIntent(bool my, int move, int aim, bool fire, bool jump, int weap, bool hasAbs, float absAim, sbyte absF, bool targetChanged)
+        {
+            if (!my)
+            {
+                sMove = 0; sAim = 0; sFire = false;
+                return;
+            }
+            bool changed = move != sMove || aim != sAim || fire != sFire || hasAbs || targetChanged;
+            if (changed || Time.time - lastSend > 0.1f)
+            {
+                sbyte mv = (sbyte)move, am = (sbyte)aim;
+                bool fi = fire, ha = hasAbs;
+                float ab = absAim;
+                sbyte af = absF;
+                bool ht = localHasTarget;
+                Vector2 tg = localTarget;
+                net.SendToServer(MsgIO.Build(MsgType.Input, wr =>
+                {
+                    wr.Write(mv);
+                    wr.Write(am);
+                    wr.Write(fi);
+                    wr.Write(ha);
+                    wr.Write(ab);
+                    wr.Write(af);
+                    wr.Write(ht);
+                    wr.WriteV2(tg);
+                }));
+                sMove = mv; sAim = am; sFire = fire;
+                lastSend = Time.time;
+            }
+            if (jump) net.SendToServer(MsgIO.Build(MsgType.CmdJump, null));
+            if (weap >= 0)
+            {
+                byte wb = (byte)weap;
+                net.SendToServer(MsgIO.Build(MsgType.CmdWeapon, wr => wr.Write(wb)));
+            }
+        }
+
+        void CameraControls()
+        {
+            // Touch: 1 Finger ziehen = schwenken, 2 Finger = zoomen
+            freePtrs.Clear();
+            foreach (var p in ptrs)
+            {
+                bool onUi;
+                if (p.Id != -1 && (!ptrUi.TryGetValue(p.Id, out onUi) || !onUi)) freePtrs.Add(p);
+            }
+
+            if (freePtrs.Count == 1)
+            {
+                Vector2 prev;
+                var p = freePtrs[0];
+                if (!p.Began && ptrPrev.TryGetValue(p.Id, out prev))
+                    rig.Pan(-(p.Screen - prev) * rig.WorldPerPixel);
+                pinchPrev = 0f;
+            }
+            else if (freePtrs.Count >= 2)
+            {
+                var p0 = freePtrs[0];
+                var p1 = freePtrs[1];
+                float d = Vector2.Distance(p0.Screen, p1.Screen);
+                if (pinchPrev > 1f) rig.ZoomTo(rig.TargetSize * pinchPrev / Mathf.Max(d, 1f));
+                pinchPrev = d;
+                Vector2 a0, a1;
+                if (ptrPrev.TryGetValue(p0.Id, out a0) && ptrPrev.TryGetValue(p1.Id, out a1))
+                {
+                    Vector2 mid = (p0.Screen + p1.Screen) * 0.5f, midPrev = (a0 + a1) * 0.5f;
+                    rig.Pan(-(mid - midPrev) * rig.WorldPerPixel);
+                }
+            }
+            else pinchPrev = 0f;
+
+            ptrPrev.Clear();
+            foreach (var p in ptrs) ptrPrev[p.Id] = p.Screen;
+
+            // Maus: Rad = Zoom, rechte/mittlere Taste ziehen = schwenken
+            if (InputBridge.HasMouse)
+            {
+                float s = InputBridge.Scroll;
+                if (Mathf.Abs(s) > 0.01f && !wheelUsed) rig.Zoom(s > 0f ? 0.88f : 1.14f);
+                if (InputBridge.Held(K.ZoomIn)) rig.Zoom(1f - Time.deltaTime * 1.5f);
+                if (InputBridge.Held(K.ZoomOut)) rig.Zoom(1f + Time.deltaTime * 1.5f);
+                Vector2 m = InputBridge.MousePos;
+                if (InputBridge.MouseHeld(1) || InputBridge.MouseHeld(2))
+                    rig.Pan(-(m - lastPanMouse) * rig.WorldPerPixel);
+                lastPanMouse = m;
+            }
+        }
+
+        void CameraFollow()
+        {
+            var w = World;
+            rig.OverrideSize = 0f;
+            if (Time.time < drownFocusUntil)
+            {
+                // gerade ertrunken: kurz auf die Stelle zoomen
+                rig.Follow(drownPos);
+                rig.OverrideSize = 9f;
+                return;
+            }
+            if (w.AcidRising)
+            {
+                // Figur, die als Nächstes ertrinkt, heranzoomen – sonst Überblick über die Säure
+                BotState doomed = null;
+                foreach (var b in w.Bots)
+                    if (b.Alive && b.Pos.y - Defs.BotRadius * 0.5f < w.AcidTarget && (doomed == null || b.Pos.y < doomed.Pos.y)) doomed = b;
+                if (doomed != null)
+                {
+                    rig.Follow(Defs.ToWorld(view.BotRenderPos(doomed.Id)));
+                    rig.OverrideSize = 9f;
+                }
+                else
+                {
+                    rig.Follow(new Vector2(rig.Pos.x, w.AcidLevel / Defs.PPU + 7f));
+                    rig.AutoMin = 20f;
+                }
+                return;
+            }
+            Vector2? f = view.ProjFollow;
+            if (f.HasValue)
+            {
+                // Projektil im Flug: folgen und etwas rauszoomen
+                rig.Follow(Defs.ToWorld(f.Value));
+                rig.AutoMin = 19f;
+                return;
+            }
+            if (Time.time < focusUntil)
+            {
+                // Nach einer Explosion länger draufbleiben
+                rig.Follow(focusPos);
+                rig.AutoMin = 18f;
+                return;
+            }
+            if (IsMyTurn() && localHasTarget && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.ScrapRain)
+            {
+                rig.Follow(Defs.ToWorld(localTarget));
+                rig.AutoMin = 16f;
+                return;
+            }
+            rig.AutoMin = 0f;
+            if (w.Phase == Phase.Settle) return; // Kamera bleibt, wo die Action war
+            if (w.Active != null && w.Active.Alive && w.Phase != Phase.GameOver)
+                rig.Follow(Defs.ToWorld(view.BotRenderPos(w.ActiveBot)));
+        }
+    }
+}

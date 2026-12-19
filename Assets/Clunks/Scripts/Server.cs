@@ -1,0 +1,1574 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace Clunks
+{
+    /// <summary>
+    /// Läuft nur auf dem Host: Lobby-Verwaltung und die autoritative Simulation
+    /// (Bot-Physik, Projektile, Explosionen, Werkzeuge, Rundenablauf).
+    /// </summary>
+    public class Server
+    {
+        readonly Game game;
+        readonly Net net;
+
+        public readonly List<TeamState> LobbyTeams = new List<TeamState>();
+        public readonly Dictionary<ulong, string> Players = new Dictionary<ulong, string>();
+        /// <summary>Aktuelles Regelwerk der Lobby (per JSON bearbeitbar).</summary>
+        public ModConfig Cfg = ModConfig.Default();
+
+        int FirstAllowedGear(int from)
+        {
+            int n = Defs.Gears.Length;
+            for (int k = 0; k < n; k++)
+            {
+                int g = (from + k) % n;
+                if (Cfg.GearAllowed(g)) return g;
+            }
+            return 0;
+        }
+
+        public WorldState World { get; private set; }
+        public ScrapTerrain Terrain { get; private set; }
+        public bool InMatch => World != null;
+
+        System.Random rng = new System.Random();
+        float simAcc, snapAcc, settleT, settleWait, simTime;
+        int nextProj = 1;
+        int lastTeamIdx = -1;
+        int roundTurnsLeft;
+        bool roseThisRound;
+        float acidF, acidTarget, acidRate;
+
+        // Eingaben des aktiven Spielers
+        int inMove, inAim;
+        bool inFire, fireDown, fireUp, absPending;
+        float absAim;
+        sbyte absFacing = 1;
+
+        // Bewegung / Werkzeuge
+        float lastJumpAt = -10f;
+        bool canFlip;
+        float jetT;
+        Vector2 torchDir;
+        float torchAcc, torchStuck;
+        readonly List<BotState> torchHit = new List<BotState>();
+
+        const float R = Defs.BotRadius;
+
+        public Server(Game game, Net net, string hostName)
+        {
+            this.game = game;
+            this.net = net;
+            Players[net.LocalId] = hostName;
+            AddTeam(net.LocalId, hostName);
+        }
+
+        // =====================================================================
+        // Lobby
+        // =====================================================================
+
+        public bool AddTeam(ulong owner, string name)
+        {
+            if (LobbyTeams.Count >= Defs.MaxTeams) return false;
+            byte id = 0;
+            while (LobbyTeams.Exists(t => t.Id == id)) id++;
+            byte color = 0;
+            while (LobbyTeams.Exists(t => t.ColorIdx == color)) color++;
+            LobbyTeams.Add(new TeamState
+            {
+                Id = id,
+                Owner = owner,
+                Name = MsgIO.Clean(name),
+                ColorIdx = color,
+                Gear = (GearId)FirstAllowedGear(LobbyTeams.Count % Defs.Gears.Length)
+            });
+            return true;
+        }
+
+        public void BroadcastLobby()
+        {
+            net.BroadcastToRemote(BuildLobby());
+        }
+
+        byte[] BuildLobby()
+        {
+            return MsgIO.Build(MsgType.Lobby, w =>
+            {
+                w.Write(InMatch);
+                w.Write(Cfg.ToJson(false));
+                w.Write((byte)LobbyTeams.Count);
+                foreach (var t in LobbyTeams)
+                {
+                    w.Write(t.Id);
+                    w.Write(t.Owner);
+                    w.Write(t.Name);
+                    w.Write(t.ColorIdx);
+                    w.Write((byte)t.Gear);
+                }
+            });
+        }
+
+        public void OnClientConnected(ulong id)
+        {
+            // Warten auf "Hello" mit dem Namen
+        }
+
+        public void OnClientDisconnected(ulong id)
+        {
+            Players.Remove(id);
+            LobbyTeams.RemoveAll(t => t.Owner == id);
+            if (World != null)
+            {
+                foreach (var t in World.Teams)
+                {
+                    if (t.Owner != id) continue;
+                    t.Connected = false;
+                    foreach (var b in World.Bots)
+                        if (b.Team == t.Id && b.Alive) { b.Alive = false; b.Hp = 0; }
+                    var at = World.ActiveTeam;
+                    if (at != null && at.Id == t.Id && World.Phase != Phase.GameOver) EnterSettle();
+                }
+            }
+            BroadcastLobby();
+        }
+
+        public void Handle(ulong sender, byte[] data)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new BinaryReader(ms))
+                {
+                    var type = (MsgType)r.ReadByte();
+                    bool fromHost = sender == net.LocalId;
+                    switch (type)
+                    {
+                        case MsgType.Hello:
+                        {
+                            string name = MsgIO.Clean(r.ReadString());
+                            Players[sender] = name;
+                            if (!LobbyTeams.Exists(t => t.Owner == sender)) AddTeam(sender, name);
+                            BroadcastLobby();
+                            if (InMatch) net.SendToClient(sender, MsgIO.Build(MsgType.MatchStart, World.WriteStart));
+                            break;
+                        }
+                        case MsgType.SetGear:
+                        {
+                            byte id = r.ReadByte();
+                            byte gear = r.ReadByte();
+                            var t = LobbyTeams.Find(x => x.Id == id);
+                            if (t != null && t.Owner == sender && gear < Defs.Gears.Length && Cfg.GearAllowed(gear))
+                            {
+                                t.Gear = (GearId)gear;
+                                BroadcastLobby();
+                            }
+                            break;
+                        }
+                        case MsgType.AddLocalTeam:
+                        {
+                            string name = r.ReadString();
+                            if (fromHost && !InMatch && AddTeam(sender, name)) BroadcastLobby();
+                            break;
+                        }
+                        case MsgType.RemoveTeam:
+                        {
+                            byte id = r.ReadByte();
+                            var t = LobbyTeams.Find(x => x.Id == id);
+                            if (t != null && !InMatch && (fromHost || t.Owner == sender))
+                            {
+                                LobbyTeams.Remove(t);
+                                BroadcastLobby();
+                            }
+                            break;
+                        }
+                        case MsgType.SetConfig:
+                        {
+                            string json = r.ReadString();
+                            if (fromHost && !InMatch)
+                            {
+                                try { Cfg = ModConfig.FromJson(json); }
+                                catch (Exception e) { Debug.LogWarning("Mod-JSON ungültig: " + e.Message); break; }
+                                foreach (var t in LobbyTeams)
+                                    if (!Cfg.GearAllowed((int)t.Gear)) t.Gear = (GearId)FirstAllowedGear((int)t.Gear);
+                                BroadcastLobby();
+                            }
+                            break;
+                        }
+                        case MsgType.RequestStart:
+                            if (fromHost && !InMatch) StartMatch();
+                            break;
+                        case MsgType.RequestLobby:
+                            if (fromHost && InMatch) EndMatch();
+                            break;
+                        case MsgType.Input:
+                        {
+                            sbyte mv = r.ReadSByte();
+                            sbyte aim = r.ReadSByte();
+                            bool fire = r.ReadBoolean();
+                            bool hasAbs = r.ReadBoolean();
+                            float abs = r.ReadSingle();
+                            sbyte fac = r.ReadSByte();
+                            bool hasTarget = r.ReadBoolean();
+                            Vector2 target = r.ReadV2();
+                            if (IsActiveOwner(sender))
+                            {
+                                ApplyInput(mv, aim, fire, hasAbs, abs, fac);
+                                if (hasTarget) { World.HasTarget = true; World.Target = target; }
+                            }
+                            break;
+                        }
+                        case MsgType.CmdJump:
+                            if (IsActiveOwner(sender)) Jump();
+                            break;
+                        case MsgType.CmdWeapon:
+                        {
+                            byte wpn = r.ReadByte();
+                            if (IsActiveOwner(sender)) SelectWeapon(wpn);
+                            break;
+                        }
+                        case MsgType.CmdRotate:
+                        {
+                            sbyte dir = r.ReadSByte();
+                            if (IsActiveOwner(sender))
+                            {
+                                if (World.Weapon == WeaponId.ScrapRain) World.RainDir = (sbyte)-World.RainDir;
+                                else World.BuildAngle = (byte)(((World.BuildAngle + (dir >= 0 ? 1 : -1)) % 12 + 12) % 12);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("Server.Handle: " + e.Message);
+            }
+        }
+
+        bool IsActiveOwner(ulong sender)
+        {
+            if (World == null) return false;
+            var t = World.ActiveTeam;
+            return t != null && t.Owner == sender;
+        }
+
+        void ApplyInput(sbyte mv, sbyte aim, bool fire, bool hasAbs, float abs, sbyte fac)
+        {
+            inMove = Mathf.Clamp(mv, -1, 1);
+            inAim = Mathf.Clamp(aim, -1, 1);
+            if (fire && !inFire) fireDown = true;
+            if (!fire && inFire) fireUp = true;
+            inFire = fire;
+            if (hasAbs)
+            {
+                absPending = true;
+                absAim = Mathf.Clamp(abs, Defs.AimMin, Defs.AimMax);
+                absFacing = fac >= 0 ? (sbyte)1 : (sbyte)-1;
+            }
+        }
+
+        void ResetInput()
+        {
+            inMove = 0; inAim = 0;
+            inFire = fireDown = fireUp = absPending = false;
+            canFlip = false;
+        }
+
+        // =====================================================================
+        // Match-Start / Ende
+        // =====================================================================
+
+        void StartMatch()
+        {
+            if (LobbyTeams.Count < 2) return;
+            int seed = Environment.TickCount & 0x7fffffff;
+            rng = new System.Random(seed ^ 0x5bd1e995);
+
+            var cfg = Cfg.Clone();
+            Defs.Apply(cfg);
+            int styleIdx = ModConfig.StyleIndex(cfg.map.style);
+            int style = styleIdx <= 0 ? rng.Next(1, Defs.MapStyles.Length) : styleIdx;
+            var w = new WorldState { Seed = seed, TurnTime = cfg.turnTime, SuddenDeathTurn = cfg.suddenDeathRound, MapStyle = (byte)style, Cfg = cfg };
+            w.AcidLevel = Defs.AcidStart;
+            w.WeaponEnabled = new bool[Defs.WeaponCount];
+            for (int i = 0; i < w.WeaponEnabled.Length; i++)
+                w.WeaponEnabled[i] = Defs.IsCustom(i) ? Defs.Custom(i).ammo != 0 : cfg.weapons[i].ammo != 0;
+            foreach (var lt in LobbyTeams)
+            {
+                var t = new TeamState
+                {
+                    Id = lt.Id,
+                    Owner = lt.Owner,
+                    Name = lt.Name,
+                    ColorIdx = lt.ColorIdx,
+                    Gear = Cfg.GearAllowed((int)lt.Gear) ? lt.Gear : (GearId)FirstAllowedGear((int)lt.Gear),
+                    Connected = net.IsConnected(lt.Owner),
+                    Ammo = new int[Defs.WeaponCount]
+                };
+                for (int i = 0; i < t.Ammo.Length; i++) t.Ammo[i] = Defs.StartAmmo((WeaponId)i, t.Gear, null);
+                w.Teams.Add(t);
+            }
+
+            var terrain = new ScrapTerrain(Defs.MapW, Defs.MapH);
+            terrain.Generate(seed, style, cfg.map);
+
+            var used = new List<Vector2>();
+            int nameOffset = rng.Next(Defs.BotNames.Length);
+            byte botId = 0;
+            for (int round = 0; round < cfg.figuresPerTeam; round++)
+            {
+                foreach (var t in w.Teams)
+                {
+                    var pos = FindSpawn(terrain, used);
+                    w.Bots.Add(new BotState
+                    {
+                        Id = botId,
+                        Team = t.Id,
+                        Name = Defs.BotNames[(nameOffset + botId) % Defs.BotNames.Length],
+                        MaxHp = Defs.MaxHp(t.Gear),
+                        Hp = Defs.MaxHp(t.Gear),
+                        Pos = pos,
+                        Facing = (sbyte)(pos.x < Defs.MapW / 2f ? 1 : -1),
+                        Aim = 20f
+                    });
+                    botId++;
+                }
+            }
+
+            World = w;
+            Terrain = terrain;
+            lastTeamIdx = rng.Next(w.Teams.Count) - 1;
+            nextProj = 1;
+            roundTurnsLeft = 0;
+            roseThisRound = false;
+            ResetInput();
+            w.Phase = Phase.Settle;
+            settleT = 0f;
+            settleWait = 1.0f;
+
+            BroadcastLobby();
+            net.BroadcastToRemote(MsgIO.Build(MsgType.MatchStart, w.WriteStart));
+            game.BeginMatchLocal(w, terrain);
+        }
+
+        readonly List<int> floors = new List<int>();
+
+        Vector2 FindSpawn(ScrapTerrain t, List<Vector2> used)
+        {
+            for (int tries = 0; tries < 500; tries++)
+            {
+                int x = rng.Next(140, Defs.MapW - 140);
+                t.FloorsAt(x, floors, 26);
+                if (floors.Count == 0) continue;
+                int y = floors[rng.Next(floors.Count)] + (int)R + 2;
+                if (y < Defs.AcidStart + 60 || y > Defs.MapH - 40) continue;
+                var p = new Vector2(x, y);
+                bool far = true;
+                foreach (var u in used) if (Vector2.Distance(u, p) < 110f) { far = false; break; }
+                if (!far && tries < 350) continue;
+                if (t.CircleHits(p, R)) continue;
+                used.Add(p);
+                return p;
+            }
+            var fb = new Vector2(rng.Next(300, Defs.MapW - 300), Defs.MapH - 60);
+            used.Add(fb);
+            return fb;
+        }
+
+        void EndMatch()
+        {
+            World = null;
+            Terrain = null;
+            BroadcastLobby();
+            game.EndMatchLocal();
+        }
+
+        // =====================================================================
+        // Simulation
+        // =====================================================================
+
+        public void Update(float dt)
+        {
+            if (World == null) return;
+            simAcc += Mathf.Min(dt, 0.1f);
+            float step = 1f / Defs.SimHz;
+            while (simAcc >= step)
+            {
+                simAcc -= step;
+                Tick(step);
+                if (World == null) return;
+            }
+            snapAcc += dt;
+            if (snapAcc >= 1f / Defs.SnapHz)
+            {
+                snapAcc = 0f;
+                net.BroadcastToRemote(MsgIO.Build(MsgType.Snapshot, World.WriteSnapshot));
+            }
+        }
+
+        void Tick(float dt)
+        {
+            var w = World;
+            simTime += dt;
+            var a = w.Active;
+            bool control = a != null && a.Alive && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat);
+
+            bool guided = GuidedActive();
+            if ((w.Phase == Phase.Turn || w.Phase == Phase.Retreat) && !guided) w.Timer -= dt;
+
+            // Zielen
+            if (control && w.Phase == Phase.Turn && !w.HasFired)
+            {
+                if (absPending)
+                {
+                    a.Facing = absFacing;
+                    a.Aim = absAim;
+                    absPending = false;
+                }
+                a.Aim = Mathf.Clamp(a.Aim + inAim * Defs.AimSpeed * dt, Defs.AimMin, Defs.AimMax);
+            }
+
+            // Feuern (nicht während Jetpack/Brenner)
+            if (control && w.Phase == Phase.Turn && !w.JetActive && w.TorchTime <= 0f) HandleFire(a, dt);
+            else { w.Charging = false; if (!w.HasFired) w.Charge = 0f; }
+
+            // Jetpack
+            if (w.JetActive)
+            {
+                if (control) StepJet(a, dt);
+                else EndJet();
+            }
+
+            fireDown = fireUp = false;
+
+            // Bots
+            foreach (var b in w.Bots)
+            {
+                if (control && b == a && w.TorchTime > 0f) { StepTorch(a, dt); continue; }
+                int mv = (control && b == a && !w.Charging && !guided) ? inMove : 0;
+                StepBot(b, dt, mv);
+            }
+
+            StepProjectiles(dt);
+
+            switch (w.Phase)
+            {
+                case Phase.Turn:
+                    if (a == null || !a.Alive || w.Timer <= 0f) EnterSettle();
+                    break;
+                case Phase.Retreat:
+                    if (a == null || !a.Alive || w.Timer <= 0f) EnterSettle();
+                    break;
+                case Phase.Settle:
+                    UpdateSettle(dt);
+                    break;
+            }
+        }
+
+        void EnterSettle()
+        {
+            var w = World;
+            if (w.Phase == Phase.Settle || w.Phase == Phase.GameOver) return;
+            w.Phase = Phase.Settle;
+            w.Timer = 0f;
+            w.Charging = false;
+            w.JetActive = false;
+            if (w.TorchTime > 0f)
+            {
+                w.TorchTime = 0f;
+                var a = w.Active;
+                if (a != null) a.Grounded = false;
+            }
+            w.HasTarget = false;
+            settleT = 0f;
+            settleWait = 0f;
+            ResetInput();
+        }
+
+        static bool Lingering(ProjState p) =>
+            (p.Kind == WeaponId.Mine || p.Kind == WeaponId.Barrel
+             || (Defs.IsCustom((int)p.Kind) && !p.Frag && Defs.Custom((int)p.Kind).behavior == "Mine"))
+            && p.Resting && !p.Triggered;
+
+        void UpdateSettle(float dt)
+        {
+            var w = World;
+            settleT += dt;
+
+            // Säure steigt langsam und sichtbar an
+            if (w.AcidRising)
+            {
+                acidF = Mathf.MoveTowards(acidF, acidTarget, acidRate * dt);
+                w.AcidLevel = Mathf.RoundToInt(acidF);
+                if (acidF >= acidTarget - 0.01f)
+                {
+                    w.AcidRising = false;
+                    settleT = 0f;
+                    settleWait = 0.9f;
+                }
+                return;
+            }
+
+            if (settleWait > 0f) { settleWait -= dt; return; }
+
+            bool busy = false;
+            foreach (var p in w.Projs)
+                if (!Lingering(p)) { busy = true; break; }
+            if (!busy)
+                foreach (var b in w.Bots)
+                    if (b.Alive && !b.Grounded) { busy = true; break; }
+
+            if (busy && settleT < 12f) return;
+            if (settleT < 1.2f) return; // Zeit, um die Explosion zu sehen
+
+            // Zerstörte Bots explodieren nacheinander (Kettenreaktionen möglich!)
+            foreach (var b in w.Bots)
+            {
+                if (b.Alive && b.Hp <= 0f)
+                {
+                    b.Alive = false;
+                    b.Hp = 0f;
+                    Explode(b.Pos, 22, 20f, 2);
+                    settleWait = 0.9f;
+                    return;
+                }
+            }
+
+            if (CheckWin()) return;
+
+            // Ende einer Runde: im Sudden Death steigt jetzt die Säure – vor dem nächsten Spieler
+            if (roundTurnsLeft <= 0 && !roseThisRound && w.SuddenDeathTurn > 0 && w.Round >= w.SuddenDeathTurn && Defs.AcidRisePerTurn > 0)
+            {
+                roseThisRound = true;
+                acidF = w.AcidLevel;
+                acidTarget = w.AcidLevel + Defs.AcidRisePerTurn;
+                w.AcidTarget = (int)acidTarget;
+                // Wenn Figuren ertrinken werden, langsamer steigen, damit die Kamera sie zeigen kann
+                int doomed = 0;
+                foreach (var b in w.Bots) if (b.Alive && b.Pos.y - R * 0.5f < acidTarget) doomed++;
+                float dur = doomed > 0 ? 2.5f + 1.3f * Mathf.Min(doomed, 4) : 2.2f;
+                acidRate = Mathf.Max(6f, Defs.AcidRisePerTurn / dur);
+                w.AcidRising = true;
+                return;
+            }
+            StartNextTurn();
+        }
+
+        bool CheckWin()
+        {
+            var w = World;
+            int aliveTeams = 0;
+            int last = -1;
+            foreach (var t in w.Teams)
+            {
+                bool any = false;
+                foreach (var b in w.Bots) if (b.Team == t.Id && b.Alive) { any = true; break; }
+                if (any) { aliveTeams++; last = t.Id; }
+            }
+            if (aliveTeams > 1) return false;
+            w.Phase = Phase.GameOver;
+            w.Winner = aliveTeams == 1 ? last : -1;
+            w.ActiveBot = -1;
+            return true;
+        }
+
+        void StartNextTurn()
+        {
+            var w = World;
+            int n = w.Teams.Count;
+            BotState next = null;
+            TeamState nextTeam = null;
+            for (int k = 1; k <= n && next == null; k++)
+            {
+                int idx = ((lastTeamIdx + k) % n + n) % n;
+                var t = w.Teams[idx];
+                if (!t.Connected) continue;
+                var teamBots = w.Bots.FindAll(b => b.Team == t.Id && b.Alive);
+                if (teamBots.Count == 0) continue;
+                int start = teamBots.FindIndex(b => b.Id == t.LastBot);
+                next = teamBots[(start + 1) % teamBots.Count];
+                nextTeam = t;
+                lastTeamIdx = idx;
+            }
+            if (next == null)
+            {
+                CheckWin();
+                if (w.Phase != Phase.GameOver) { w.Phase = Phase.GameOver; w.Winner = -1; }
+                return;
+            }
+
+            w.TurnNumber++;
+            if (roundTurnsLeft <= 0)
+            {
+                // neue Runde: jedes noch lebende Team kommt einmal dran
+                w.Round++;
+                roundTurnsLeft = 0;
+                foreach (var t in w.Teams)
+                    if (t.Connected && w.Bots.Exists(b => b.Team == t.Id && b.Alive)) roundTurnsLeft++;
+            }
+            roundTurnsLeft--;
+            roseThisRound = false;
+
+            nextTeam.LastBot = next.Id;
+            w.ActiveBot = next.Id;
+            w.Phase = Phase.Turn;
+            w.Timer = w.TurnTime;
+            w.HasFired = false;
+            w.Charging = false;
+            w.Charge = 0f;
+            w.JetActive = false;
+            w.TorchTime = 0f;
+            w.HasTarget = false;
+            w.BuildAngle = 0;
+            w.Wind = Mathf.Round(((float)rng.NextDouble() * 2f - 1f) * 10f) / 10f * Defs.Cfg.wind;
+            w.Weapon = FirstWeapon(nextTeam); // jeder Zug startet mit Waffe 1
+            w.RainDir = 1;
+            ResetInput();
+        }
+
+        // ---------------- Aktionen ----------------
+
+        void Jump()
+        {
+            var w = World;
+            var a = w.Active;
+            if (a == null || !a.Alive || w.Charging || w.TorchTime > 0f) return;
+            if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return;
+            if (w.JetActive) { EndJet(); return; }
+            var t = w.Team(a.Team);
+            float jm = Defs.JumpMul(t.Gear);
+            if (a.Grounded)
+            {
+                a.Vel = new Vector2(a.Facing * Defs.JumpVX, Defs.JumpVY * jm);
+                a.Pos.y += 1f;
+                a.Grounded = false;
+                lastJumpAt = simTime;
+                canFlip = true;
+            }
+            else if (canFlip && simTime - lastJumpAt < 0.4f)
+            {
+                // Doppelt gedrückt: Rückwärtssalto – deutlich höher, leicht nach hinten
+                a.Vel = new Vector2(-a.Facing * Defs.FlipVX, Defs.FlipVY * jm);
+                canFlip = false;
+            }
+        }
+
+        static WeaponId FirstWeapon(TeamState t)
+        {
+            for (int i = 0; i < Defs.WeaponCount; i++)
+                if (Defs.HasAmmo(t, i)) return (WeaponId)i;
+            return WeaponId.Rivet;
+        }
+
+        void SelectWeapon(byte id)
+        {
+            var w = World;
+            if (w.Phase != Phase.Turn || w.HasFired || w.Charging || w.JetActive || w.TorchTime > 0f) return;
+            if (id >= Defs.WeaponCount) return;
+            var t = w.ActiveTeam;
+            if (t == null) return;
+            if (!Defs.HasAmmo(t, id)) return;
+            w.Weapon = (WeaponId)id;
+        }
+
+        void HandleFire(BotState a, float dt)
+        {
+            var w = World;
+            if (w.HasFired) return;
+            var def = Defs.Def((int)w.Weapon);
+            var team = w.Team(a.Team);
+            if (!Defs.HasAmmo(team, (int)w.Weapon)) { w.Weapon = FirstWeapon(team); return; }
+
+            if (def.Charged)
+            {
+                if (fireDown && !w.Charging) { w.Charging = true; w.Charge = 0f; }
+                if (w.Charging)
+                {
+                    w.Charge += dt / Defs.ChargeTime;
+                    if (w.Charge >= 1f || fireUp || !inFire)
+                        Fire(a, team, def, Mathf.Clamp(w.Charge, 0.08f, 1f));
+                }
+            }
+            else if (fireDown)
+            {
+                Fire(a, team, def, 1f);
+            }
+        }
+
+        void Fire(BotState a, TeamState team, WeaponDef def, float power)
+        {
+            var w = World;
+            w.Charging = false;
+
+            Vector2 dir = Defs.AimDir(a.Facing, a.Aim);
+            Vector2 muzzle = a.Pos + dir * (R + 5f);
+            bool custom = Defs.IsCustom((int)def.Id);
+            var wm = custom ? null : Defs.Cfg.W(def.Id);
+            float sp = custom ? 0f : Mathf.Lerp(wm.speed * 0.25f, wm.speed, power);
+
+            if (custom)
+            {
+                FireCustom(a, (int)def.Id, dir, muzzle, power);
+            }
+            else switch (def.Id)
+            {
+                case WeaponId.Rivet:
+                    Spawn(WeaponId.Rivet, muzzle, dir * sp, a, 0f);
+                    break;
+                case WeaponId.Grenade:
+                    Spawn(WeaponId.Grenade, muzzle, dir * sp, a, wm.fuse);
+                    break;
+                case WeaponId.MagnetBomb:
+                    Spawn(WeaponId.MagnetBomb, muzzle, dir * sp, a, 0f);
+                    break;
+                case WeaponId.Mine:
+                    Spawn(WeaponId.Mine, muzzle, dir * sp, a, 0f);
+                    break;
+                case WeaponId.Barrel:
+                    Spawn(WeaponId.Barrel, muzzle, dir * sp, a, 0f);
+                    break;
+                case WeaponId.Shotgun:
+                    for (int i = -2; i <= 2; i++)
+                    {
+                        float ang = a.Aim + i * 4f + (float)(rng.NextDouble() - 0.5) * 2f;
+                        FireRay(muzzle, Defs.AimDir(a.Facing, ang), a);
+                    }
+                    break;
+                case WeaponId.Tesla:
+                    Zap(a);
+                    break;
+                case WeaponId.Hammer:
+                    Whack(a);
+                    break;
+                case WeaponId.ScrapRain:
+                {
+                    if (!w.HasTarget) return;
+                    // Bomben fliegen schräg von links oder rechts ein und treffen (ohne Wind) genau das Ziel
+                    Vector2 tgt = new Vector2(Mathf.Clamp(w.Target.x, 20f, Defs.MapW - 20f), Mathf.Clamp(w.Target.y, 0f, Defs.MapH));
+                    float vx = w.RainDir * wm.speed, vy0 = -80f;
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float y0 = Defs.MapH + 60f + i * 40f;
+                        float dy = y0 - tgt.y;
+                        float t = (vy0 + Mathf.Sqrt(vy0 * vy0 + 2f * Defs.Gravity * dy)) / Defs.Gravity;
+                        float x0 = tgt.x + (i - 2) * 30f - vx * t;
+                        Spawn(WeaponId.ScrapRain, new Vector2(x0, y0), new Vector2(vx, vy0), a, 0f);
+                    }
+                    break;
+                }
+                case WeaponId.Repair:
+                {
+                    float before = a.Hp;
+                    a.Hp = Mathf.Min(a.MaxHp, a.Hp + wm.damage);
+                    int healed = Mathf.RoundToInt(a.Hp - before);
+                    if (healed > 0) EmitDamage(a, -healed);
+                    break;
+                }
+                case WeaponId.Girder:
+                {
+                    if (!w.HasTarget) return;
+                    Vector2 c = new Vector2(Mathf.Round(w.Target.x), Mathf.Round(w.Target.y));
+                    if (!w.GirderFits(c, w.BuildAngle, a.Pos)) return; // ungültig: nichts verbrauchen
+                    BuildGirder((int)c.x, (int)c.y, w.BuildAngle);
+                    break;
+                }
+                case WeaponId.Jetpack:
+                    w.JetActive = true;
+                    w.JetFuel = Defs.JetFuelFor(team.Gear);
+                    jetT = 0f;
+                    break;
+                case WeaponId.Torch:
+                    torchDir = Defs.AimDir(a.Facing, Mathf.Clamp(a.Aim, -60f, 60f));
+                    w.TorchTime = Defs.TorchTime;
+                    torchAcc = 5f;
+                    torchStuck = 0f;
+                    torchHit.Clear();
+                    a.Vel = Vector2.zero;
+                    break;
+            }
+
+            if (def.Limited) team.Ammo[(int)def.Id]--;
+            team.LastWeapon = def.Id;
+            w.Charge = 0f;
+
+            if (def.EndsTurn)
+            {
+                w.HasFired = true;
+                w.Phase = Phase.Retreat;
+                w.Timer = Defs.Retreat(team.Gear);
+            }
+            else if (!Defs.HasAmmo(team, (int)def.Id) && def.Id == WeaponId.Girder)
+            {
+                w.Weapon = FirstWeapon(team);
+            }
+        }
+
+        ProjState Spawn(WeaponId kind, Vector2 pos, Vector2 vel, BotState owner, float fuse)
+        {
+            var ps = new ProjState
+            {
+                Id = nextProj++,
+                Kind = kind,
+                Pos = pos,
+                Vel = vel,
+                Fuse = fuse,
+                Team = owner.Team,
+                OwnerBot = owner.Id
+            };
+            World.Projs.Add(ps);
+            return ps;
+        }
+
+        // ---------------- Eigene Waffen (Mod-Werkstatt) ----------------
+
+        void FireCustom(BotState a, int idx, Vector2 dir, Vector2 muzzle, float power)
+        {
+            var c = Defs.Custom(idx);
+            if (c.behavior == "Strahl")
+            {
+                // Sofortiger Strahl bis zum ersten Treffer
+                Vector2 p = muzzle;
+                bool hit = false;
+                for (float d = 0f; d < c.speed && !hit; d += 2f)
+                {
+                    p = muzzle + dir * d;
+                    if (Terrain.SolidAt(p)) hit = true;
+                    else
+                        foreach (var b in World.Bots)
+                            if (b.Alive && b != a && (b.Pos - p).sqrMagnitude < (R + 1.5f) * (R + 1.5f)) { hit = true; break; }
+                }
+                EmitTracer(muzzle, p);
+                if (hit) Explode(p, c.radius, c.damage, c.radius < 12 ? (byte)1 : (byte)0);
+                if (hit && c.clusters > 0) SpawnFrags(idx, p, a, c.clusters);
+                return;
+            }
+            float sp = Mathf.Lerp(c.speed * 0.25f, c.speed, power);
+            float fuse = (c.behavior == "Granate" || c.behavior == "Mine") ? c.fuse : 0f;
+            Spawn((WeaponId)idx, muzzle, dir * sp, a, fuse);
+        }
+
+        void SpawnFrags(int idx, Vector2 pos, BotState owner, int count)
+        {
+            for (int k = 0; k < count; k++)
+            {
+                float ang = Mathf.Lerp(35f, 145f, count == 1 ? 0.5f : k / (count - 1f)) * Mathf.Deg2Rad;
+                float spd = 160f + (float)rng.NextDouble() * 160f;
+                var f = Spawn((WeaponId)idx, pos + Vector2.up * 4f, new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * spd, owner, 0f);
+                f.Frag = true;
+            }
+        }
+
+        static Vector2 Rotate(Vector2 v, float deg)
+        {
+            float r = deg * Mathf.Deg2Rad, cs = Mathf.Cos(r), sn = Mathf.Sin(r);
+            return new Vector2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+        }
+
+        /// <summary>Wird gerade eine Lenkrakete des aktiven Spielers gesteuert?</summary>
+        bool GuidedActive()
+        {
+            var w = World;
+            if (w.ActiveBot < 0) return false;
+            foreach (var p in w.Projs)
+            {
+                if (p.Frag || !Defs.IsCustom((int)p.Kind) || p.OwnerBot != w.ActiveBot) continue;
+                var c = Defs.Custom((int)p.Kind);
+                if (c.behavior == "Rakete" && p.Age < c.fuel) return true;
+            }
+            return false;
+        }
+
+        bool StepCustom(ProjState p, float dt)
+        {
+            var w = World;
+            var c = Defs.Custom((int)p.Kind);
+            float g = Defs.Gravity * c.gravity;
+            float wind = w.Wind * 120f * c.wind;
+            if (p.Frag)
+            {
+                p.Vel += new Vector2(wind * 0.5f, -Defs.Gravity) * dt;
+                return MoveImpact(p, dt);
+            }
+            switch (c.behavior)
+            {
+                case "Granate":
+                    p.Fuse -= dt;
+                    if (p.Fuse <= 0f) return true;
+                    MoveBounce(p, dt, c.bounce, g, wind * 0.5f);
+                    return false;
+                case "Rakete":
+                    if (p.Age < c.fuel && p.OwnerBot == w.ActiveBot && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat))
+                    {
+                        float speed = p.Vel.magnitude;
+                        p.Vel = Rotate(p.Vel, -inMove * c.turnRate * dt);
+                        p.Vel = p.Vel.normalized * speed;
+                        p.Vel += new Vector2(wind * 0.3f, -g * 0.3f) * dt;
+                    }
+                    else p.Vel += new Vector2(wind, -Mathf.Max(g, Defs.Gravity * 0.6f)) * dt; // Treibstoff leer: fällt
+                    return MoveImpact(p, dt);
+                case "Zielsuchend":
+                {
+                    p.Vel += new Vector2(wind * 0.4f, -g * 0.5f) * dt;
+                    if (p.Age > 0.3f)
+                    {
+                        BotState target = null;
+                        float best = 300f * 300f;
+                        foreach (var b in w.Bots)
+                        {
+                            if (!b.Alive || b.Team == p.Team) continue;
+                            float d = (b.Pos - p.Pos).sqrMagnitude;
+                            if (d < best) { best = d; target = b; }
+                        }
+                        if (target != null)
+                        {
+                            p.Vel += (target.Pos - p.Pos).normalized * 900f * dt;
+                            if (p.Vel.sqrMagnitude > c.speed * c.speed) p.Vel = p.Vel.normalized * c.speed;
+                        }
+                    }
+                    return MoveImpact(p, dt);
+                }
+                case "Mine":
+                    if (p.Resting && !Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))) p.Resting = false;
+                    if (!p.Resting)
+                    {
+                        p.Vel.y -= g * dt;
+                        MoveStick(p, dt);
+                    }
+                    if (!p.Armed && p.Age > 1.5f) p.Armed = true;
+                    if (p.Armed && !p.Triggered)
+                        foreach (var b in w.Bots)
+                            if (b.Alive && (b.Pos - p.Pos).sqrMagnitude < 26f * 26f) { p.Triggered = true; p.Fuse = c.fuse; break; }
+                    if (p.Triggered) { p.Fuse -= dt; if (p.Fuse <= 0f) return true; }
+                    return false;
+                default:
+                    p.Vel += new Vector2(wind, -g) * dt;
+                    return MoveImpact(p, dt);
+            }
+        }
+
+        void BuildGirder(int cx, int cy, int ang)
+        {
+            Terrain.Build(cx, cy, ang);
+            World.Carves.Add(new Vector3Int(cx, cy, -(ang + 1)));
+            Emit(MsgIO.Build(MsgType.EvBuild, wr =>
+            {
+                wr.Write(cx);
+                wr.Write(cy);
+                wr.Write((byte)ang);
+            }));
+        }
+
+        void FireRay(Vector2 from, Vector2 dir, BotState shooter)
+        {
+            var w = World;
+            Vector2 p = from;
+            BotState hit = null;
+            ProjState barrel = null;
+            bool wall = false;
+            var sm = Defs.Cfg.W(WeaponId.Shotgun);
+            for (float d = 0f; d < sm.speed; d += 2f)
+            {
+                p = from + dir * d;
+                if (Terrain.SolidAt(p)) { wall = true; break; }
+                foreach (var b in w.Bots)
+                {
+                    if (!b.Alive || b == shooter) continue;
+                    if ((b.Pos - p).sqrMagnitude < (R + 1.5f) * (R + 1.5f)) { hit = b; break; }
+                }
+                if (hit != null) break;
+                foreach (var pr in w.Projs)
+                    if (pr.Kind == WeaponId.Barrel && (pr.Pos - p).sqrMagnitude < 8f * 8f) { barrel = pr; break; }
+                if (barrel != null) break;
+            }
+            EmitTracer(from, p);
+            if (hit != null)
+            {
+                var t = w.Team(hit.Team);
+                hit.Vel += dir * 130f * Defs.KnockMul(t.Gear) + Vector2.up * 40f;
+                hit.Grounded = false;
+                Damage(hit, Mathf.RoundToInt(sm.damage));
+            }
+            else if (barrel != null)
+            {
+                if (!barrel.Triggered) { barrel.Triggered = true; barrel.Fuse = 0.05f; }
+            }
+            else if (wall)
+            {
+                Explode(p, sm.radius, 0f, 1);
+            }
+        }
+
+        void Whack(BotState a)
+        {
+            var w = World;
+            var hm = Defs.Cfg.W(WeaponId.Hammer);
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b == a) continue;
+                Vector2 d = b.Pos - a.Pos;
+                float fx = d.x * a.Facing;
+                if (fx >= -3f && fx <= hm.radius && Mathf.Abs(d.y) <= 18f)
+                {
+                    var t = w.Team(b.Team);
+                    b.Vel = new Vector2(a.Facing * hm.speed, hm.speed * 0.6f) * Defs.KnockMul(t.Gear);
+                    b.Grounded = false;
+                    b.Pos.y += 1f;
+                    Damage(b, Mathf.RoundToInt(hm.damage));
+                }
+            }
+            EmitWhack(a.Pos + new Vector2(a.Facing * 14f, 2f), a.Facing);
+        }
+
+        void Zap(BotState a)
+        {
+            var w = World;
+            var hits = new List<BotState>();
+            var pts = new List<Vector2> { a.Pos + new Vector2(a.Facing * 6f, 8f) };
+            var tm = Defs.Cfg.W(WeaponId.Tesla);
+            BotState cur = Nearest(a.Pos, tm.radius, a, hits, true);
+            while (cur != null && hits.Count < 4)
+            {
+                hits.Add(cur);
+                pts.Add(cur.Pos);
+                cur = Nearest(cur.Pos, tm.radius * 0.53f, a, hits, false);
+            }
+            if (hits.Count == 0) pts.Add(a.Pos + new Vector2(a.Facing * 60f, -14f));
+
+            Emit(MsgIO.Build(MsgType.EvZap, wr =>
+            {
+                wr.Write((byte)pts.Count);
+                foreach (var p in pts) wr.WriteV2(p);
+            }));
+
+            foreach (var b in hits)
+            {
+                b.Vel += new Vector2(0f, 160f);
+                b.Grounded = false;
+                b.Pos.y += 1f;
+                Damage(b, Mathf.RoundToInt(tm.damage));
+            }
+        }
+
+        BotState Nearest(Vector2 from, float range, BotState self, List<BotState> exclude, bool enemiesOnly)
+        {
+            BotState best = null;
+            float bestD = range * range;
+            foreach (var b in World.Bots)
+            {
+                if (!b.Alive || b == self || exclude.Contains(b)) continue;
+                if (enemiesOnly && b.Team == self.Team) continue;
+                float d = (b.Pos - from).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        // ---------------- Jetpack & Brenner ----------------
+
+        void StepJet(BotState a, float dt)
+        {
+            var w = World;
+            jetT += dt;
+            bool thrust = inFire;
+            if (thrust && a.Grounded)
+            {
+                a.Grounded = false;
+                a.Pos.y += 1f;
+            }
+            if (!a.Grounded)
+            {
+                if (thrust) a.Vel.y += 1150f * dt;
+                a.Vel.x += inMove * 520f * dt;
+                a.Vel.x = Mathf.Clamp(a.Vel.x * (inMove == 0 ? 1f - dt * 1.5f : 1f), -220f, 220f);
+                a.Vel.y = Mathf.Clamp(a.Vel.y, -420f, 240f);
+                if (inMove != 0) a.Facing = (sbyte)inMove;
+            }
+            w.JetFuel -= dt * (thrust ? 1f : 0.3f);
+            if (w.JetFuel <= 0f) EndJet();
+            else if (a.Grounded && jetT > 0.5f && !thrust) EndJet();
+        }
+
+        void EndJet()
+        {
+            var w = World;
+            if (!w.JetActive) return;
+            w.JetActive = false;
+            w.JetFuel = 0f;
+            var t = w.ActiveTeam;
+            w.Weapon = t != null ? FirstWeapon(t) : WeaponId.Rivet;
+        }
+
+        void StepTorch(BotState a, float dt)
+        {
+            var w = World;
+            w.TorchTime -= dt;
+            var bm = Defs.Cfg.W(WeaponId.Torch);
+            float step = bm.speed * dt;
+
+            torchAcc += step;
+            if (torchAcc >= 5f)
+            {
+                torchAcc = 0f;
+                Vector2 head = a.Pos + torchDir * 7f;
+                Explode(head, Mathf.Max(9, bm.radius), 0f, 4);
+                foreach (var b in w.Bots)
+                {
+                    if (!b.Alive || b == a || torchHit.Contains(b)) continue;
+                    if ((b.Pos - head).sqrMagnitude < 16f * 16f)
+                    {
+                        torchHit.Add(b);
+                        b.Vel += torchDir * 160f + Vector2.up * 80f;
+                        b.Grounded = false;
+                        Damage(b, Mathf.RoundToInt(bm.damage));
+                    }
+                }
+            }
+
+            // Nur vorwärts, solange vor dem Brenner noch Material ist – sonst nicht "in die Luft laufen", sondern fallen
+            bool solidAhead = false;
+            for (float d = 9f; d <= 21f && !solidAhead; d += 4f)
+            {
+                Vector2 q = a.Pos + torchDir * d;
+                solidAhead = Terrain.SolidAt(q) || Terrain.SolidAt(q + new Vector2(0f, -5f)) || Terrain.SolidAt(q + new Vector2(0f, 5f));
+            }
+            if (solidAhead)
+            {
+                a.Vel = Vector2.zero;
+                a.Grounded = false;
+                Vector2 np = a.Pos + torchDir * step;
+                if (!Terrain.CircleHits(np, R * 0.95f)) { a.Pos = np; torchStuck = 0f; }
+                else torchStuck += dt;
+            }
+            else
+            {
+                StepBot(a, dt, 0); // Schwerkraft wie normal, Brenner läuft weiter
+            }
+
+            if (w.TorchTime <= 0f || torchStuck > 0.5f || !a.Alive)
+            {
+                w.TorchTime = 0f;
+                a.Grounded = false;
+                w.Weapon = FirstWeapon(w.Team(a.Team));
+            }
+        }
+
+        // ---------------- Physik ----------------
+
+        void StepBot(BotState b, float dt, int move)
+        {
+            if (!b.Alive) return;
+            var w = World;
+            var gear = w.Team(b.Team).Gear;
+
+            int guard = 0;
+            while (Terrain.CircleHits(b.Pos, R) && guard++ < 24) b.Pos.y += 1f;
+
+            bool supported = Terrain.CircleHits(b.Pos + new Vector2(0f, -1.5f), R);
+            if (b.Grounded && !supported) { b.Grounded = false; b.Vel = Vector2.zero; }
+
+            if (b.Grounded)
+            {
+                b.Vel = Vector2.zero;
+                if (move != 0)
+                {
+                    b.Facing = (sbyte)move;
+                    Walk(b, move, Defs.WalkSpeed * Defs.WalkMul(gear) * dt);
+                }
+            }
+            else
+            {
+                b.Vel.y -= Defs.Gravity * dt;
+                if (b.Vel.sqrMagnitude > 1400f * 1400f) b.Vel = b.Vel.normalized * 1400f;
+                float dist = b.Vel.magnitude * dt;
+                int steps = Mathf.Clamp(Mathf.CeilToInt(dist), 1, 60);
+                Vector2 delta = b.Vel * dt / steps;
+                for (int s = 0; s < steps; s++)
+                {
+                    Vector2 np = b.Pos + delta;
+                    if (!Terrain.CircleHits(np, R)) { b.Pos = np; continue; }
+
+                    bool hitY = Terrain.CircleHits(b.Pos + new Vector2(0f, delta.y), R);
+                    bool hitX = Terrain.CircleHits(b.Pos + new Vector2(delta.x, 0f), R);
+                    if (hitY && delta.y < 0f)
+                    {
+                        float impact = -b.Vel.y;
+                        if (!hitX && Mathf.Abs(b.Vel.x) > 60f)
+                        {
+                            FallDamage(b, gear, impact);
+                            b.Pos.x += delta.x;
+                            b.Vel.y = 0f;
+                            b.Vel.x *= 0.85f;
+                            break;
+                        }
+                        Land(b, gear, impact);
+                        break;
+                    }
+                    if (hitY) b.Vel.y = -b.Vel.y * 0.2f;
+                    if (hitX) b.Vel.x = -b.Vel.x * 0.3f;
+                    if (!hitX) b.Pos.x += delta.x;
+                    else if (!hitY) b.Pos.y += delta.y;
+                    break;
+                }
+            }
+
+            // Keine seitlichen Wände: wer über den Rand fliegt, landet in der Säure
+            if (b.Pos.y > Defs.MapH + 300f) { b.Pos.y = Defs.MapH + 300f; if (b.Vel.y > 0f) b.Vel.y = 0f; }
+
+            if (b.Pos.y - R * 0.5f < w.AcidLevel)
+            {
+                if (gear == GearId.Floaters && !b.FloatUsed)
+                {
+                    b.FloatUsed = true;
+                    b.Pos.y = w.AcidLevel + R;
+                    b.Vel = new Vector2(b.Vel.x * 0.3f, 520f);
+                    b.Grounded = false;
+                    EmitSplash(b.Pos);
+                    Damage(b, 25);
+                }
+                else
+                {
+                    b.Alive = false;
+                    b.Hp = 0f;
+                    EmitSplash(b.Pos);
+                    if (b.Id == w.ActiveBot) EnterSettle();
+                }
+            }
+        }
+
+        void Walk(BotState b, int dir, float dist)
+        {
+            float remaining = dist;
+            while (remaining > 0.001f)
+            {
+                float stepX = Mathf.Min(1f, remaining) * dir;
+                remaining -= Mathf.Abs(stepX);
+                Vector2 basePos = b.Pos + new Vector2(stepX, 0f);
+                bool ok = false;
+                Vector2 np = basePos;
+                for (int up = 0; up <= 6; up++)
+                {
+                    np = basePos + new Vector2(0f, up);
+                    if (!Terrain.CircleHits(np, R)) { ok = true; break; }
+                }
+                if (!ok) return;
+
+                int down = 0;
+                while (down < 6 && !Terrain.CircleHits(np + new Vector2(0f, -1f), R)) { np.y -= 1f; down++; }
+                b.Pos = np;
+
+                if (!Terrain.CircleHits(np + new Vector2(0f, -1.5f), R))
+                {
+                    b.Grounded = false;
+                    b.Vel = new Vector2(dir * 40f, 0f);
+                    return;
+                }
+            }
+        }
+
+        void Land(BotState b, GearId gear, float impact)
+        {
+            b.Vel = Vector2.zero;
+            b.Grounded = true;
+            FallDamage(b, gear, impact);
+        }
+
+        void FallDamage(BotState b, GearId gear, float impact)
+        {
+            if (Defs.NoFallDamage(gear) || impact <= Defs.FallSafeSpeed) return;
+            if (b.Id == World.ActiveBot && World.JetActive) return;
+            Damage(b, Mathf.RoundToInt((impact - Defs.FallSafeSpeed) * 0.12f * Defs.Cfg.fallDamage));
+        }
+
+        void StepProjectiles(float dt)
+        {
+            var w = World;
+            for (int i = w.Projs.Count - 1; i >= 0; i--)
+            {
+                if (i >= w.Projs.Count) continue;
+                var p = w.Projs[i];
+                p.Age += dt;
+                bool explode = false;
+
+                switch (p.Kind)
+                {
+                    case WeaponId.Rivet:
+                        p.Vel += new Vector2(w.Wind * 120f, -Defs.Gravity * 0.8f) * dt;
+                        explode = MoveImpact(p, dt);
+                        break;
+                    case WeaponId.ScrapRain:
+                        p.Vel += new Vector2(w.Wind * 60f, -Defs.Gravity) * dt;
+                        explode = MoveImpact(p, dt);
+                        break;
+                    case WeaponId.MagnetBomb:
+                    {
+                        p.Vel += new Vector2(w.Wind * 50f, -Defs.Gravity * 0.5f) * dt;
+                        if (p.Age > 0.3f)
+                        {
+                            BotState target = null;
+                            float best = 280f * 280f;
+                            foreach (var b in w.Bots)
+                            {
+                                if (!b.Alive || b.Team == p.Team) continue;
+                                float d = (b.Pos - p.Pos).sqrMagnitude;
+                                if (d < best) { best = d; target = b; }
+                            }
+                            if (target != null)
+                            {
+                                p.Vel += (target.Pos - p.Pos).normalized * 900f * dt;
+                                if (p.Vel.sqrMagnitude > 650f * 650f) p.Vel = p.Vel.normalized * 650f;
+                            }
+                        }
+                        explode = MoveImpact(p, dt);
+                        break;
+                    }
+                    case WeaponId.Grenade:
+                        p.Fuse -= dt;
+                        if (p.Fuse <= 0f) explode = true;
+                        else MoveBounce(p, dt, 0.45f);
+                        break;
+                    case WeaponId.Barrel:
+                        if (p.Triggered)
+                        {
+                            p.Fuse -= dt;
+                            if (p.Fuse <= 0f) explode = true;
+                        }
+                        if (!explode) MoveBounce(p, dt, 0.15f);
+                        break;
+                    default:
+                        if (Defs.IsCustom((int)p.Kind)) explode = StepCustom(p, dt);
+                        break;
+                    case WeaponId.Mine:
+                        if (p.Resting && !Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))
+                            && !Terrain.SolidAt(p.Pos + new Vector2(-3f, -2f))
+                            && !Terrain.SolidAt(p.Pos + new Vector2(3f, -2f)))
+                            p.Resting = false;
+                        if (!p.Resting)
+                        {
+                            p.Vel.y -= Defs.Gravity * dt;
+                            MoveStick(p, dt);
+                        }
+                        if (!p.Armed && p.Age > 1.5f) p.Armed = true;
+                        if (p.Armed && !p.Triggered)
+                        {
+                            foreach (var b in w.Bots)
+                                if (b.Alive && (b.Pos - p.Pos).sqrMagnitude < 26f * 26f)
+                                {
+                                    p.Triggered = true;
+                                    p.Fuse = Mathf.Max(0.1f, Defs.Cfg.W(WeaponId.Mine).fuse);
+                                    break;
+                                }
+                        }
+                        if (p.Triggered)
+                        {
+                            p.Fuse -= dt;
+                            if (p.Fuse <= 0f) explode = true;
+                        }
+                        break;
+                }
+
+                if (!explode && p.Pos.y < w.AcidLevel)
+                {
+                    w.Projs.RemoveAt(i);
+                    EmitSplash(p.Pos);
+                    continue;
+                }
+                if (p.Pos.x < -900f || p.Pos.x > Defs.MapW + 900f)
+                {
+                    w.Projs.RemoveAt(i);
+                    continue;
+                }
+                if (explode)
+                {
+                    w.Projs.RemoveAt(i);
+                    if (Defs.IsCustom((int)p.Kind))
+                    {
+                        var cw = Defs.Custom((int)p.Kind);
+                        if (p.Frag) Explode(p.Pos, Mathf.Max(8, cw.radius / 2), cw.clusterDamage, 1);
+                        else
+                        {
+                            Explode(p.Pos, cw.radius, cw.damage, cw.radius >= 34 ? (byte)3 : (byte)0);
+                            if (cw.clusters > 0) SpawnFrags((int)p.Kind, p.Pos, w.Bot(p.OwnerBot) ?? w.Bots[0], cw.clusters);
+                        }
+                    }
+                    else
+                    {
+                        var em = Defs.Cfg.W(p.Kind);
+                        byte style = (p.Kind == WeaponId.Grenade || p.Kind == WeaponId.Barrel) ? (byte)3 : (byte)0;
+                        Explode(p.Pos, em.radius, em.damage, style);
+                    }
+                }
+            }
+        }
+
+        bool MoveImpact(ProjState p, float dt)
+        {
+            float dist = p.Vel.magnitude * dt;
+            int steps = Mathf.Clamp(Mathf.CeilToInt(dist / 2f), 1, 80);
+            Vector2 delta = p.Vel * dt / steps;
+            for (int s = 0; s < steps; s++)
+            {
+                Vector2 np = p.Pos + delta;
+                if (Terrain.SolidAt(np)) { p.Pos = np; return true; }
+                foreach (var b in World.Bots)
+                {
+                    if (!b.Alive) continue;
+                    if (b.Id == p.OwnerBot && p.Age < 0.25f) continue;
+                    if ((b.Pos - np).sqrMagnitude < (R + 3f) * (R + 3f)) { p.Pos = np; return true; }
+                }
+                foreach (var o in World.Projs)
+                {
+                    if (o == p || o.Kind != WeaponId.Barrel) continue;
+                    if ((o.Pos - np).sqrMagnitude < 8f * 8f) { p.Pos = np; return true; }
+                }
+                p.Pos = np;
+            }
+            return false;
+        }
+
+        void MoveBounce(ProjState p, float dt, float restitution, float g = -1f, float windAcc = float.NaN)
+        {
+            if (p.Resting)
+            {
+                if (Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))) return;
+                p.Resting = false;
+            }
+            if (g < 0f) g = Defs.Gravity;
+            if (float.IsNaN(windAcc)) windAcc = World.Wind * 60f;
+            p.Vel += new Vector2(windAcc, -g) * dt;
+            float dist = p.Vel.magnitude * dt;
+            int steps = Mathf.Clamp(Mathf.CeilToInt(dist / 2f), 1, 80);
+            Vector2 delta = p.Vel * dt / steps;
+            for (int s = 0; s < steps; s++)
+            {
+                Vector2 np = p.Pos + delta;
+                if (Terrain.SolidAt(np))
+                {
+                    Vector2 n = Terrain.NormalAt(p.Pos);
+                    p.Vel = Vector2.Reflect(p.Vel, n) * restitution;
+                    if (p.Vel.magnitude < 25f) { p.Vel = Vector2.zero; p.Resting = true; }
+                    return;
+                }
+                p.Pos = np;
+            }
+        }
+
+        void MoveStick(ProjState p, float dt)
+        {
+            float dist = p.Vel.magnitude * dt;
+            int steps = Mathf.Clamp(Mathf.CeilToInt(dist / 2f), 1, 80);
+            Vector2 delta = p.Vel * dt / steps;
+            for (int s = 0; s < steps; s++)
+            {
+                Vector2 np = p.Pos + delta;
+                if (Terrain.SolidAt(np))
+                {
+                    p.Vel = Vector2.zero;
+                    p.Resting = true;
+                    return;
+                }
+                p.Pos = np;
+            }
+        }
+
+        void Explode(Vector2 p, int r, float dmg, byte style)
+        {
+            var w = World;
+            int cx = Mathf.RoundToInt(p.x), cy = Mathf.RoundToInt(p.y);
+            Terrain.Carve(cx, cy, r);
+            w.Carves.Add(new Vector3Int(cx, cy, r));
+            Emit(MsgIO.Build(MsgType.EvExplosion, wr =>
+            {
+                wr.Write(cx);
+                wr.Write(cy);
+                wr.Write((short)r);
+                wr.Write(style);
+            }));
+
+            if (dmg > 0f)
+            {
+                foreach (var b in w.Bots)
+                {
+                    if (!b.Alive) continue;
+                    float d = Vector2.Distance(b.Pos, p);
+                    float reach = r + R + 4f;
+                    if (d >= reach) continue;
+                    float f = Mathf.Clamp01(1f - d / reach);
+                    var t = w.Team(b.Team);
+                    float amount = dmg * (0.35f + 0.65f * f) * Defs.BlastMul(t.Gear);
+                    Vector2 dir = b.Pos - p;
+                    dir = dir.sqrMagnitude < 0.01f ? Vector2.up : dir.normalized;
+                    dir.y += 0.5f;
+                    dir.Normalize();
+                    b.Vel += dir * (120f + dmg * 6f) * (0.4f + 0.6f * f) * Defs.KnockMul(t.Gear);
+                    b.Grounded = false;
+                    b.Pos.y += 1f;
+                    Damage(b, Mathf.RoundToInt(amount));
+                }
+            }
+
+            foreach (var pr in w.Projs)
+            {
+                float d = Vector2.Distance(pr.Pos, p);
+                if (d >= r + 14f) continue;
+                if (pr.Kind == WeaponId.Mine)
+                {
+                    pr.Armed = true;
+                    if (!pr.Triggered) { pr.Triggered = true; pr.Fuse = 0.25f; }
+                }
+                if (pr.Kind == WeaponId.Barrel && style != 4)
+                {
+                    if (!pr.Triggered) { pr.Triggered = true; pr.Fuse = 0.2f; }
+                }
+                if (pr.Kind == WeaponId.Mine || pr.Kind == WeaponId.Grenade || pr.Kind == WeaponId.Barrel)
+                {
+                    Vector2 dir = pr.Pos - p;
+                    dir = dir.sqrMagnitude < 0.01f ? Vector2.up : dir.normalized;
+                    pr.Resting = false;
+                    pr.Vel += dir * 220f;
+                }
+            }
+        }
+
+        void Damage(BotState b, int amount)
+        {
+            if (amount > 0) amount = Mathf.RoundToInt(amount * Defs.Cfg.damage);
+            if (!b.Alive || amount == 0) return;
+            b.Hp -= amount;
+            EmitDamage(b, amount);
+            var w = World;
+            if (amount > 0 && b.Id == w.ActiveBot && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat))
+                EnterSettle();
+        }
+
+        // ---------------- Events an alle ----------------
+
+        void Emit(byte[] msg)
+        {
+            net.BroadcastToRemote(msg);
+            game.HandleServerEvent(msg);
+        }
+
+        void EmitDamage(BotState b, int amount)
+        {
+            Emit(MsgIO.Build(MsgType.EvDamage, wr => { wr.Write(b.Id); wr.Write((short)amount); }));
+        }
+
+        void EmitSplash(Vector2 p)
+        {
+            Emit(MsgIO.Build(MsgType.EvSplash, wr => wr.WriteV2(p)));
+        }
+
+        void EmitTracer(Vector2 a, Vector2 b)
+        {
+            Emit(MsgIO.Build(MsgType.EvTracer, wr => { wr.WriteV2(a); wr.WriteV2(b); }));
+        }
+
+        void EmitWhack(Vector2 p, sbyte facing)
+        {
+            Emit(MsgIO.Build(MsgType.EvWhack, wr => { wr.WriteV2(p); wr.Write(facing); }));
+        }
+    }
+}

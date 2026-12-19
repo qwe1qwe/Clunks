@@ -1,0 +1,299 @@
+# Baut Clunks für alle Plattformen, signiert die Builds, erstellt ein Docker-Image (Browser-Version)
+# und veröffentlicht bei Tags (v1.2.3) ein GitHub-Release.
+#
+# Benötigte Secrets (siehe README → "Automatische Builds"):
+#   UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD                      – Pflicht
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS,
+#   ANDROID_KEYALIAS_NAME, ANDROID_KEYALIAS_PASS                    – fester Android-Schlüssel
+#   WINDOWS_PFX_BASE64, WINDOWS_PFX_PASSWORD                        – Windows-Code-Signing
+#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY – optional (Apple Developer ID)
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD                     – optional (Notarisierung)
+#   GPG_PRIVATE_KEY, GPG_PASSPHRASE                                 – optional (signierte Prüfsummen)
+
+name: Build & Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Version bestimmen
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      code: ${{ steps.v.outputs.code }}
+    steps:
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Version: $V (Build ${GITHUB_RUN_NUMBER})"
+      - name: Unity-Lizenz vorhanden?
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::error::Secret UNITY_LICENSE fehlt – siehe README (tools/setup-secrets.ps1)."
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.targetPlatform }}
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        targetPlatform:
+          - StandaloneWindows64
+          - StandaloneLinux64
+          - StandaloneOSX
+          - Android
+          - WebGL
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Platz schaffen (Android)
+        if: matrix.targetPlatform == 'Android'
+        uses: jlumbroso/free-disk-space@v1.3.1
+
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-${{ matrix.targetPlatform }}-
+
+      - name: Unity-Build
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: ${{ matrix.targetPlatform }}
+          buildName: Clunks
+          buildsPath: build
+          buildMethod: Clunks.EditorTools.CIBuild.Build
+          versioning: Custom
+          version: ${{ needs.version.outputs.version }}
+          androidVersionCode: ${{ needs.version.outputs.code }}
+          androidExportType: androidPackage
+          androidKeystoreName: clunks.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+
+      - name: Paketieren
+        env:
+          V: ${{ needs.version.outputs.version }}
+          T: ${{ matrix.targetPlatform }}
+        run: |
+          set -e
+          sudo chown -R "$USER:$USER" build
+          mkdir -p dist
+          cd "build/$T"
+          ls -la
+          case "$T" in
+            StandaloneWindows64) zip -qr "../../dist/Clunks-$V-windows-x64.zip" . ;;
+            StandaloneLinux64)   chmod +x Clunks.x86_64 || true; tar -czf "../../dist/Clunks-$V-linux-x64.tar.gz" . ;;
+            StandaloneOSX)       tar -czf "../../dist/Clunks-$V-macos.tar.gz" Clunks.app ;;
+            Android)             cp ./*.apk "../../dist/Clunks-$V-android.apk" ;;
+            WebGL)               cd Clunks && zip -qr "../../../dist/Clunks-$V-web.zip" . ;;
+          esac
+          ls -la ../../dist 2>/dev/null || ls -la ../../../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.targetPlatform }}
+          path: dist/*
+          retention-days: 14
+
+  sign-windows:
+    name: Windows signieren
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+      PFX_B64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+      PFX_PASS: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-StandaloneWindows64
+          path: in
+      - name: Signieren (falls Zertifikat hinterlegt)
+        run: |
+          set -e
+          mkdir -p win dist
+          unzip -q "in/Clunks-$V-windows-x64.zip" -d win
+          if [ -n "$PFX_B64" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq osslsigncode
+            echo "$PFX_B64" | base64 -d > cert.pfx
+            for f in win/Clunks.exe; do
+              osslsigncode sign -pkcs12 cert.pfx -pass "$PFX_PASS" -n "Clunks" -i "https://github.com/${GITHUB_REPOSITORY}" \
+                -h sha256 -ts http://timestamp.digicert.com -in "$f" -out "$f.signed"
+              mv "$f.signed" "$f"
+              osslsigncode verify -in "$f" || true
+            done
+            rm -f cert.pfx
+          else
+            echo "::warning::WINDOWS_PFX_BASE64 nicht gesetzt – Windows-Build bleibt unsigniert."
+          fi
+          (cd win && zip -qr "../dist/Clunks-$V-windows-x64.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+
+  sign-macos:
+    name: macOS signieren
+    needs: [version, build]
+    runs-on: macos-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+      P12_B64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      P12_PASS: ${{ secrets.MACOS_CERT_PASSWORD }}
+      IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-StandaloneOSX
+          path: in
+      - name: Signieren und ggf. notarisieren
+        run: |
+          set -e
+          mkdir -p dist
+          tar -xzf "in/Clunks-$V-macos.tar.gz"
+          chmod -R u+rwX Clunks.app
+          chmod +x Clunks.app/Contents/MacOS/*
+          xattr -cr Clunks.app
+          if [ -n "$P12_B64" ] && [ -n "$IDENTITY" ]; then
+            KC="$RUNNER_TEMP/sign.keychain-db"
+            security create-keychain -p ci "$KC"
+            security set-keychain-settings -lut 21600 "$KC"
+            security unlock-keychain -p ci "$KC"
+            echo "$P12_B64" | base64 -D > cert.p12
+            security import cert.p12 -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KC"
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            codesign --force --deep --timestamp --options runtime \
+              --entitlements tools/macos.entitlements --sign "$IDENTITY" Clunks.app
+            rm -f cert.p12
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+              ditto -c -k --keepParent Clunks.app notarize.zip
+              xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_PASSWORD" --wait
+              xcrun stapler staple Clunks.app
+            fi
+          else
+            echo "::warning::Kein Apple-Zertifikat – ad-hoc signiert (Nutzer müssen Rechtsklick → Öffnen wählen)."
+            codesign --force --deep --sign - --entitlements tools/macos.entitlements Clunks.app
+          fi
+          codesign --verify --deep --verbose=2 Clunks.app || true
+          ditto -c -k --keepParent Clunks.app "dist/Clunks-$V-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+
+  docker:
+    name: Docker-Image (Browser-Version)
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-WebGL
+          path: in
+      - run: |
+          mkdir -p docker/web
+          unzip -q "in/Clunks-$V-web.zip" -d docker/web
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=dev-${{ github.run_number }},enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    name: GitHub-Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, build, sign-windows, sign-macos, docker]
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+      GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_PASS: ${{ secrets.GPG_PASSPHRASE }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all
+      - name: Dateien sammeln und Prüfsummen
+        run: |
+          set -e
+          mkdir -p dist
+          cp all/release-windows/* all/release-macos/* dist/
+          cp all/build-StandaloneLinux64/* all/build-Android/* all/build-WebGL/* dist/
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          if [ -n "$GPG_KEY" ]; then
+            echo "$GPG_KEY" | gpg --batch --import
+            echo "$GPG_PASS" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --armor --detach-sign SHA256SUMS.txt
+          fi
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Clunks ${{ env.V }}
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            **Downloads**
+            - Windows: `Clunks-${{ env.V }}-windows-x64.zip` entpacken → `Clunks.exe`
+            - Android: `Clunks-${{ env.V }}-android.apk`
+            - macOS: `Clunks-${{ env.V }}-macos.zip`
+            - Linux: `Clunks-${{ env.V }}-linux-x64.tar.gz` → `./Clunks.x86_64`
+            - Browser: `Clunks-${{ env.V }}-web.zip` oder Docker: `docker run -p 8080:80 ghcr.io/${{ github.repository }}:${{ env.V }}`

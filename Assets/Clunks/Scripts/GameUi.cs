@@ -1,0 +1,1042 @@
+using UnityEngine;
+
+namespace Clunks
+{
+    /// <summary>
+    /// Benutzeroberfläche (IMGUI). Alle Maße sind in einem virtuellen Raster mit 720 px Höhe
+    /// angegeben und werden auf die echte Auflösung skaliert – scharf auf Handy und PC.
+    /// </summary>
+    public partial class Game
+    {
+        GUIStyle sTinyCenter;
+        GUIStyle sTitle, sSub, sLabel, sSmall, sTiny, sButton, sField, sPanel, sBig, sCenter, sHudText, sSmallCenter;
+        float styleScale = -1f;
+        Texture2D texPanel, texWhite, texBtn, texBtnHi;
+        Vector2 lobbyScroll, browseScroll;
+
+        float S(float v) => v * sc;
+        Rect R(float x, float y, float w, float h) => new Rect(x * sc, y * sc, w * sc, h * sc);
+        Rect R(Rect r) => R(r.x, r.y, r.width, r.height);
+        int Fs(float f) => Mathf.Max(8, Mathf.RoundToInt(f * sc));
+
+        static Texture2D Tex(Color c)
+        {
+            var t = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            t.SetPixel(0, 0, c);
+            t.Apply();
+            return t;
+        }
+
+        void EnsureStyles()
+        {
+            if (sTitle != null && Mathf.Approximately(styleScale, sc)) return;
+            styleScale = sc;
+            if (texPanel == null)
+            {
+                texPanel = Tex(new Color(0.08f, 0.06f, 0.1f, 0.88f));
+                texWhite = Tex(Color.white);
+                texBtn = Tex(new Color(0.24f, 0.17f, 0.2f, 0.95f));
+                texBtnHi = Tex(new Color(0.85f, 0.45f, 0.15f, 0.97f));
+            }
+            var light = new Color(0.94f, 0.9f, 0.86f);
+
+            sLabel = new GUIStyle(GUI.skin.label) { fontSize = Fs(20), wordWrap = true, richText = false };
+            sLabel.normal.textColor = light;
+            sSmall = new GUIStyle(sLabel) { fontSize = Fs(16) };
+            sTiny = new GUIStyle(sLabel) { fontSize = Fs(13) };
+            sTinyCenter = new GUIStyle(sTiny) { alignment = TextAnchor.MiddleCenter, wordWrap = false };
+            sCenter = new GUIStyle(sLabel) { alignment = TextAnchor.MiddleCenter };
+            sSmallCenter = new GUIStyle(sSmall) { alignment = TextAnchor.MiddleCenter, wordWrap = false };
+            sTitle = new GUIStyle(sLabel) { fontSize = Fs(54), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            sTitle.normal.textColor = new Color(1f, 0.55f, 0.15f);
+            sSub = new GUIStyle(sLabel) { fontSize = Fs(17), alignment = TextAnchor.MiddleCenter };
+            sSub.normal.textColor = new Color(0.85f, 0.75f, 0.7f);
+            sBig = new GUIStyle(sLabel) { fontSize = Fs(34), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = false };
+            sHudText = new GUIStyle(sLabel) { fontSize = Fs(17), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+
+            sButton = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = Fs(20),
+                fixedHeight = S(46),
+                margin = new RectOffset(0, 0, Mathf.RoundToInt(S(4)), Mathf.RoundToInt(S(4))),
+                wordWrap = false
+            };
+            sButton.normal.background = texBtn;
+            sButton.hover.background = texBtnHi;
+            sButton.active.background = texBtnHi;
+            sButton.normal.textColor = light;
+            sButton.hover.textColor = Color.white;
+            sButton.active.textColor = Color.white;
+
+            sField = new GUIStyle(GUI.skin.textField) { fontSize = Fs(20), fixedHeight = S(40) };
+            sPanel = new GUIStyle(GUI.skin.box);
+            sPanel.normal.background = texPanel;
+        }
+
+        System.Action deferred;
+
+        /// <summary>Änderungen, die das Layout umbauen, erst vor dem nächsten Layout-Durchlauf ausführen (sonst IMGUI-Fehler).</summary>
+        void Defer(System.Action a) { deferred += a; }
+
+        void OnGUI()
+        {
+            sc = Screen.height / VH;
+            if (Event.current.type == EventType.Layout && deferred != null)
+            {
+                var d = deferred;
+                deferred = null;
+                d();
+            }
+            EnsureStyles();
+            switch (ui)
+            {
+                case UiState.Menu: DrawMenu(); break;
+                case UiState.Browse: DrawBrowse(); break;
+                case UiState.Connecting: DrawConnecting(); break;
+                case UiState.Lobby: DrawLobby(); break;
+                case UiState.Match: DrawMatch(); break;
+            }
+        }
+
+        void BeginPanel(float w, float h, float y = -1f)
+        {
+            float x = (VW - w) / 2f;
+            if (y < 0) y = (VH - h) / 2f;
+            GUI.Box(R(x, y, w, h), GUIContent.none, sPanel);
+            GUILayout.BeginArea(R(x + 24, y + 18, w - 48, h - 36));
+        }
+
+        void EndPanel() => GUILayout.EndArea();
+
+        void Status()
+        {
+            if (string.IsNullOrEmpty(status)) return;
+            var c = GUI.color;
+            GUI.color = new Color(1f, 0.55f, 0.45f);
+            GUILayout.Label(status, sSmall);
+            GUI.color = c;
+        }
+
+        // ---------------- Hauptmenü ----------------
+
+        void DrawMenu()
+        {
+            float w = 900, h = 600;
+            float x = (VW - w) / 2f, y = (VH - h) / 2f;
+            GUI.Box(R(x, y, w, h), GUIContent.none, sPanel);
+
+            GUILayout.BeginArea(R(x + 24, y + 14, w - 48, 120));
+            GUILayout.Label("CLUNKS", sTitle, GUILayout.Height(S(64)));
+            GUILayout.Label("Schrottplatz-Roboter  •  Runden-Artillerie  •  LAN, Online & Handy", sSub);
+            GUILayout.EndArea();
+
+            // Linke Spalte: Name, LAN, Hot-Seat
+            GUILayout.BeginArea(R(x + 24, y + 130, w / 2 - 36, h - 150));
+            GUILayout.Label("Dein Name", sSmall);
+            playerName = GUILayout.TextField(playerName ?? "", 16, sField);
+            GUILayout.Space(S(12));
+#if !UNITY_WEBGL || UNITY_EDITOR
+            GUILayout.Label("LAN-Party", sLabel);
+            if (GUILayout.Button("LAN-Spiel hosten", sButton)) HostGame(false);
+            if (GUILayout.Button("LAN-Spiele suchen", sButton))
+            {
+                SaveName();
+                status = "";
+                disc.StartClient();
+                ui = UiState.Browse;
+            }
+#else
+            GUILayout.Label("Im Browser: Online per Code oder Hot-Seat.", sSmall);
+#endif
+            GUILayout.Space(S(12));
+            GUILayout.Label("Ein Gerät", sLabel);
+            if (GUILayout.Button("Lokal (Hot-Seat)", sButton)) HostGame(true);
+            GUILayout.EndArea();
+
+            // Rechte Spalte: Online, IP, Optionen
+            GUILayout.BeginArea(R(x + w / 2 + 12, y + 130, w / 2 - 36, h - 150));
+            GUILayout.Label("Online (per Code, ohne eigenen Server)", sLabel);
+            if (GUILayout.Button("Online-Spiel hosten", sButton)) HostOnline();
+            GUILayout.BeginHorizontal();
+            joinCode = GUILayout.TextField(joinCode ?? "", 12, sField);
+            if (GUILayout.Button("Beitreten", sButton, GUILayout.Width(S(140)))) JoinOnline(joinCode);
+            GUILayout.EndHorizontal();
+#if !UNITY_WEBGL || UNITY_EDITOR
+            GUILayout.Space(S(12));
+            GUILayout.Label("Direkt per IP", sLabel);
+            GUILayout.BeginHorizontal();
+            joinIp = GUILayout.TextField(joinIp ?? "", 40, sField);
+            if (GUILayout.Button("Verbinden", sButton, GUILayout.Width(S(140)))) Join(joinIp, Defs.GamePort);
+            GUILayout.EndHorizontal();
+#endif
+            GUILayout.Space(S(12));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Touch: " + (touchUi ? "AN" : "AUS"), sButton))
+            {
+                touchUi = !touchUi;
+                PlayerPrefs.SetInt("sb_touch", touchUi ? 1 : 0);
+            }
+#if !UNITY_WEBGL || UNITY_EDITOR
+            if (GUILayout.Button("Beenden", sButton)) Application.Quit();
+#endif
+            GUILayout.EndHorizontal();
+            Status();
+            GUILayout.EndArea();
+        }
+
+        void DrawBrowse()
+        {
+            BeginPanel(640, 560);
+            GUILayout.Label("LAN-Spiele", sBig, GUILayout.Height(S(48)));
+            browseScroll = GUILayout.BeginScrollView(browseScroll, GUILayout.Height(S(300)));
+            if (disc.Hosts.Count == 0)
+                GUILayout.Label("Suche im Netzwerk …", sCenter);
+            for (int i = 0; i < disc.Hosts.Count; i++)
+            {
+                var h = disc.Hosts[i];
+                string label = h.Name + "  •  " + h.Players + " Spieler" + (h.InMatch ? "  •  läuft" : "") + "   (" + h.Address + ")";
+                if (GUILayout.Button(label, sButton))
+                {
+                    Join(h.Address, h.Port);
+                    break;
+                }
+            }
+            GUILayout.EndScrollView();
+            GUILayout.Label("Nichts gefunden? Gleiches WLAN? Firewall muss UDP 7777 und 47777 erlauben – oder im Menü die IP direkt eingeben.", sTiny);
+            if (GUILayout.Button("Zurück", sButton))
+            {
+                disc.Stop();
+                ui = UiState.Menu;
+            }
+            EndPanel();
+        }
+
+        void DrawConnecting()
+        {
+            BeginPanel(520, 220);
+            GUILayout.Label("Verbinde mit " + connectTarget + " …", sCenter, GUILayout.Height(S(80)));
+            if (GUILayout.Button("Abbrechen", sButton)) Leave();
+            EndPanel();
+        }
+
+        // ---------------- Lobby ----------------
+
+        void Swatch(Color c, float size)
+        {
+            var rect = GUILayoutUtility.GetRect(S(size), S(size), GUILayout.Width(S(size)), GUILayout.Height(S(size)));
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(rect, texWhite);
+            GUI.color = old;
+        }
+
+        int lobbyTab;          // 0 Teams, 1 Regeln, 2 Waffen & Ausrüstung, 3 Mod-JSON
+        string jsonText = "";
+        string jsonStatus = "";
+        Vector2 jsonScroll;
+        static readonly string[] Tabs = { "Teams", "Regeln", "Waffen", "Werkstatt", "Mod (JSON)" };
+
+        void DrawLobby()
+        {
+            BeginPanel(820, 690, 15);
+            GUILayout.Label(IsHost ? "Lobby (du bist Host)" : "Lobby", sBig, GUILayout.Height(S(44)));
+            if (IsHost && !string.IsNullOrEmpty(hostCode))
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Online-Code: " + hostCode + "   – Mitspieler geben ihn unter „Online“ ein.", sLabel);
+                if (GUILayout.Button("Kopieren", sButton, GUILayout.Width(S(130)))) GUIUtility.systemCopyBuffer = hostCode;
+                GUILayout.EndHorizontal();
+            }
+            else if (IsHost && net.Offline)
+                GUILayout.Label("Hot-Seat: alle Teams spielen abwechselnd an diesem Gerät.", sTiny);
+            else if (IsHost)
+                GUILayout.Label("Mitspieler finden dich über „LAN-Spiele suchen“ oder per IP: " + localIps, sTiny);
+            if (!IsHost && LobbyInMatch && World == null)
+                GUILayout.Label("Ein Match läuft gerade – du steigst gleich als Zuschauer ein …", sSmall);
+
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < Tabs.Length; i++)
+            {
+                var old = GUI.color;
+                if (lobbyTab == i) GUI.color = new Color(1f, 0.7f, 0.4f);
+                if (GUILayout.Button(Tabs[i], sButton))
+                {
+                    int ti = i;
+                    Defer(() =>
+                    {
+                        lobbyTab = ti;
+                        if (ti == 4 && string.IsNullOrEmpty(jsonText)) jsonText = LobbyCfg.ToJson(true);
+                    });
+                }
+                GUI.color = old;
+            }
+            GUILayout.EndHorizontal();
+
+            var teams = LobbyTeams.ToArray();
+            if (lobbyTab == 4)
+            {
+                DrawJson(); // hat eine eigene Scroll-Ansicht (nicht verschachteln)
+            }
+            else
+            {
+                lobbyScroll = GUILayout.BeginScrollView(lobbyScroll, GUILayout.Height(S(lobbyTab == 0 && IsHost ? 300 : 390)));
+                HandleWheel(ref lobbyScroll);
+                switch (lobbyTab)
+                {
+                    case 0: DrawTeams(teams); break;
+                    case 1: DrawRules(); break;
+                    case 2: DrawConfig(); break;
+                    case 3: DrawWorkshop(); break;
+                }
+                GUILayout.EndScrollView();
+            }
+
+            if (IsHost)
+            {
+                if (lobbyTab == 0)
+                {
+                    GUILayout.BeginHorizontal();
+                    localName2 = GUILayout.TextField(localName2 ?? "", 16, sField, GUILayout.Width(S(240)));
+                    if (GUILayout.Button("Weiteren Spieler an diesem Gerät", sButton))
+                    {
+                        string nm = MsgIO.Clean(localName2);
+                        net.SendToServer(MsgIO.Build(MsgType.AddLocalTeam, w => w.Write(nm)));
+                    }
+                    GUILayout.EndHorizontal();
+                }
+                GUI.enabled = teams.Length >= 2;
+                if (GUILayout.Button(teams.Length >= 2 ? "SPIEL STARTEN" : "Mindestens 2 Teams nötig", sButton))
+                    net.SendToServer(MsgIO.Build(MsgType.RequestStart, null));
+                GUI.enabled = true;
+            }
+            else
+            {
+                GUILayout.Label("Wähle deine Ausrüstung – der Host startet das Spiel.", sCenter);
+            }
+
+            if (GUILayout.Button("Lobby verlassen", sButton)) Leave();
+            EndPanel();
+        }
+
+        void DrawTeams(TeamState[] teams)
+        {
+            foreach (var t in teams)
+            {
+                bool mine = t.Owner == net.LocalId;
+                GUILayout.BeginHorizontal();
+                Swatch(t.Color, 28);
+                GUILayout.Space(S(8));
+                string who = mine ? (IsHost ? "  (dieses Gerät)" : "  (du)") : "";
+                GUILayout.Label(t.Name + who, sLabel, GUILayout.Width(S(270)));
+                var g = Defs.Gears[(int)t.Gear];
+                if (mine)
+                {
+                    if (GUILayout.Button("<", sButton, GUILayout.Width(S(44))))
+                        SendGear(t, NextAllowedGear((int)t.Gear, -1));
+                    GUILayout.Label(g.Name, sCenter, GUILayout.Width(S(170)));
+                    if (GUILayout.Button(">", sButton, GUILayout.Width(S(44))))
+                        SendGear(t, NextAllowedGear((int)t.Gear, +1));
+                }
+                else
+                {
+                    GUILayout.Label(g.Name, sCenter, GUILayout.Width(S(258)));
+                }
+                bool canRemove = IsHost && !(t.Owner == net.LocalId && t == teams[0]);
+                if (canRemove && GUILayout.Button("X", sButton, GUILayout.Width(S(44))))
+                {
+                    byte id = t.Id;
+                    net.SendToServer(MsgIO.Build(MsgType.RemoveTeam, w => w.Write(id)));
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.Label("      Ausrüstung: " + g.Desc, sTiny);
+                GUILayout.Space(S(4));
+            }
+        }
+
+        /// <summary>Eine Zeile "Name  [-] Wert [+]" – nur der Host kann ändern.</summary>
+        bool Stepper(string label, string value, out int dir)
+        {
+            dir = 0;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, sLabel, GUILayout.Width(S(300)));
+            if (IsHost)
+            {
+                if (GUILayout.Button("-", sButton, GUILayout.Width(S(50)))) dir = -1;
+                GUILayout.Label(value, sCenter, GUILayout.Width(S(170)));
+                if (GUILayout.Button("+", sButton, GUILayout.Width(S(50)))) dir = 1;
+            }
+            else GUILayout.Label(value, sCenter, GUILayout.Width(S(270)));
+            GUILayout.EndHorizontal();
+            return dir != 0;
+        }
+
+        void DrawRules()
+        {
+            var c = LobbyCfg;
+            int d;
+            GUILayout.Label("Regelwerk: " + c.modName + (IsHost ? "" : "  (stellt der Host ein)"), sSmall);
+            if (Stepper("Figuren pro Team", c.figuresPerTeam.ToString(), out d))
+                { int dd = d; EditCfg(x => x.figuresPerTeam = Mathf.Clamp(x.figuresPerTeam + dd, 1, 6)); }
+            if (Stepper("Zugzeit", c.turnTime + " s", out d))
+                { int dd = d; EditCfg(x => x.turnTime = Mathf.Clamp(x.turnTime + dd * 5, 10, 120)); }
+            if (Stepper("Sudden Death (Säure steigt)", c.suddenDeathRound <= 0 ? "aus" : "nach Runde " + c.suddenDeathRound, out d))
+                { int dd = d; EditCfg(x => x.suddenDeathRound = StepSd(x.suddenDeathRound, dd)); }
+            if (Stepper("Säure-Anstieg pro Runde", c.map.acidRise + " px", out d))
+                { int dd = d; EditCfg(x => x.map.acidRise = Mathf.Clamp(x.map.acidRise + dd * 10, 0, 200)); }
+            if (Stepper("Karte", c.map.style, out d))
+                { int dd = d; EditCfg(x => x.map.style = Defs.MapStyles[(ModConfig.StyleIndex(x.map.style) + dd + Defs.MapStyles.Length) % Defs.MapStyles.Length]); }
+            if (Stepper("Kartengröße", c.map.size, out d))
+                { int dd = d; EditCfg(x => x.map.size = ModConfig.Sizes[Mathf.Clamp(ModConfig.SizeIndex(x.map.size) + dd, 0, ModConfig.Sizes.Length - 1)]); }
+            if (Stepper("Leben pro Figur", c.startHp + " HP", out d))
+                { int dd = d; EditCfg(x => x.startHp = StepHp(x.startHp, dd)); }
+            if (Stepper("Wind", Mathf.RoundToInt(c.wind * 100) + " %", out d))
+                { int dd = d; EditCfg(x => x.wind = Mathf.Clamp(x.wind + dd * 0.25f, 0f, 5f)); }
+            if (Stepper("Schaden", Mathf.RoundToInt(c.damage * 100) + " %", out d))
+                { int dd = d; EditCfg(x => x.damage = Mathf.Clamp(x.damage + dd * 0.25f, 0f, 10f)); }
+            GUILayout.Label("Weitere Werte (Schwerkraft, Sprungkraft, Geländeform, jede einzelne Waffe …) im Tab „Mod (JSON)“.", sTiny);
+        }
+
+        void EditCfg(System.Action<ModConfig> change)
+        {
+            if (!IsHost) return;
+            Defer(() =>
+            {
+                var c = LobbyCfg.Clone();
+                change(c);
+                c.Sanitize();
+                SendConfig(c.ToJson(false));
+            });
+        }
+
+        void SendConfig(string json)
+        {
+            net.SendToServer(MsgIO.Build(MsgType.SetConfig, w => w.Write(json)));
+        }
+
+        void DrawJson()
+        {
+            GUILayout.Label(IsHost
+                ? "Hier kannst du alle Regeln als JSON bearbeiten oder eine Mod einfügen. „Übernehmen“ schickt sie an alle."
+                : "Das aktuelle Regelwerk des Hosts. Du kannst es kopieren und selbst als Host einfügen.", sTiny);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Aktuelle Regeln laden", sButton)) { jsonText = LobbyCfg.ToJson(true); jsonStatus = ""; }
+            if (GUILayout.Button("Kopieren", sButton)) { GUIUtility.systemCopyBuffer = jsonText; jsonStatus = "In die Zwischenablage kopiert."; }
+            if (GUILayout.Button("Einfügen", sButton)) { jsonText = GUIUtility.systemCopyBuffer ?? ""; jsonStatus = ""; }
+            GUILayout.EndHorizontal();
+            if (IsHost)
+            {
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Übernehmen", sButton))
+                {
+                    try
+                    {
+                        var c = ModConfig.FromJson(jsonText);
+                        SendConfig(c.ToJson(false));
+                        jsonText = c.ToJson(true);
+                        jsonStatus = "Übernommen: " + c.modName;
+                    }
+                    catch (System.Exception e) { jsonStatus = "Fehler im JSON: " + e.Message; }
+                }
+                if (GUILayout.Button("Standard wiederherstellen", sButton))
+                {
+                    var c = ModConfig.Default();
+                    SendConfig(c.ToJson(false));
+                    jsonText = c.ToJson(true);
+                    jsonStatus = "Standardregeln aktiv.";
+                }
+                GUILayout.EndHorizontal();
+            }
+            if (!string.IsNullOrEmpty(jsonStatus)) GUILayout.Label(jsonStatus, sSmall);
+
+            // Eigene Scroll-Ansicht mit fester Höhe; Mausrad, Scrollbalken und Hoch/Runter-Knöpfe (Touch)
+            var ta = new GUIStyle(sField) { fixedHeight = 0, wordWrap = true, fontSize = Fs(14) };
+            float viewH = S(IsHost ? 230 : 290);
+            float innerW = S(820 - 48) - S(70);
+            float textH = Mathf.Max(viewH, ta.CalcHeight(new GUIContent(jsonText ?? ""), innerW - S(20)) + S(20));
+            GUILayout.BeginHorizontal();
+            jsonScroll = GUILayout.BeginScrollView(jsonScroll, false, true, GUILayout.Height(viewH), GUILayout.Width(innerW));
+            HandleWheel(ref jsonScroll);
+            jsonText = GUILayout.TextArea(jsonText ?? "", ta, GUILayout.Height(textH));
+            GUILayout.EndScrollView();
+            GUILayout.BeginVertical(GUILayout.Width(S(60)));
+            if (GUILayout.Button("Auf", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Max(0f, jsonScroll.y - viewH * 0.8f);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Ab", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Min(textH - viewH, jsonScroll.y + viewH * 0.8f);
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+
+        /// <summary>Mausrad in der zuletzt begonnenen Scroll-Ansicht – funktioniert auch, wenn ein Textfeld den Fokus hat.</summary>
+        void HandleWheel(ref Vector2 scroll)
+        {
+            var e = Event.current;
+            if (e.type == EventType.ScrollWheel)
+            {
+                scroll.y = Mathf.Max(0f, scroll.y + e.delta.y * S(20));
+                e.Use();
+            }
+        }
+
+        void SendGear(TeamState t, int gear)
+        {
+            byte id = t.Id, g = (byte)gear;
+            net.SendToServer(MsgIO.Build(MsgType.SetGear, w => { w.Write(id); w.Write(g); }));
+        }
+
+        static readonly int[] HpSteps = { 1, 25, 50, 100, 150, 200 };
+
+        static int StepHp(int cur, int dir)
+        {
+            int idx = 0;
+            for (int i = 0; i < HpSteps.Length; i++) if (HpSteps[i] <= cur) idx = i;
+            return HpSteps[Mathf.Clamp(idx + dir, 0, HpSteps.Length - 1)];
+        }
+
+        static readonly int[] SdSteps = { 0, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20 };
+
+        int StepSd(int cur, int dir)
+        {
+            int idx = 0;
+            for (int i = 0; i < SdSteps.Length; i++) if (SdSteps[i] <= cur) idx = i;
+            return SdSteps[Mathf.Clamp(idx + dir, 0, SdSteps.Length - 1)];
+        }
+
+        int NextAllowedGear(int cur, int dir)
+        {
+            var c = LobbyCfg;
+            int n = Defs.Gears.Length;
+            for (int k = 1; k <= n; k++)
+            {
+                int g = ((cur + dir * k) % n + n) % n;
+                if (c.GearAllowed(g)) return g;
+            }
+            return cur;
+        }
+
+        // Munitionsstufen: aus, 1..9, unbegrenzt
+        static int StepAmmo(int cur, int dir)
+        {
+            int idx = cur < 0 ? 10 : Mathf.Clamp(cur, 0, 9);
+            idx = Mathf.Clamp(idx + dir, 0, 10);
+            return idx == 10 ? -1 : idx;
+        }
+
+        static string AmmoText(int v) => v < 0 ? "∞" : v == 0 ? "aus" : v + "x";
+
+        void DrawConfig()
+        {
+            var c = LobbyCfg;
+            GUILayout.Label("Waffen & Werkzeuge – Munition pro Team" + (IsHost ? "" : " (stellt der Host ein)"), sLabel);
+            for (int i = 0; i < Defs.BuiltinCount; i++)
+            {
+                var d = Defs.Weapons[i];
+                int ammo = c.weapons[i].ammo;
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(d.Name, sLabel, GUILayout.Width(S(240)));
+                if (IsHost)
+                {
+                    int wi = i;
+                    if (GUILayout.Button("-", sButton, GUILayout.Width(S(44)))) EditCfg(x => x.weapons[wi].ammo = StepAmmo(x.weapons[wi].ammo, -1));
+                    GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(70)));
+                    if (GUILayout.Button("+", sButton, GUILayout.Width(S(44)))) EditCfg(x => x.weapons[wi].ammo = StepAmmo(x.weapons[wi].ammo, +1));
+                }
+                else GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(158)));
+                GUILayout.Label(d.Desc, sTiny);
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Space(S(10));
+            GUILayout.Label("Erlaubte Ausrüstung", sLabel);
+            for (int i = 0; i < Defs.Gears.Length; i++)
+            {
+                var g = Defs.Gears[i];
+                bool on = c.GearAllowed(i);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(g.Name, sLabel, GUILayout.Width(S(240)));
+                if (IsHost)
+                {
+                    int gi = i;
+                    if (GUILayout.Button(on ? "AN" : "AUS", sButton, GUILayout.Width(S(158))))
+                        EditCfg(x => x.gears[gi].allowed = !x.gears[gi].allowed);
+                }
+                else GUILayout.Label(on ? "AN" : "AUS", sCenter, GUILayout.Width(S(158)));
+                GUILayout.Label(g.Desc, sTiny);
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        // ---------------- Mod-Werkstatt: eigene Waffen bauen ----------------
+
+        CustomWeapon editW;
+        int editIdx = -1;
+        string edBehavior;
+        bool edClusters;
+        char paintCh = 'x';
+        static readonly string[] ColorPresets = { "#E04030", "#F08C28", "#F5D23C", "#50B43E", "#3C6EE0", "#5AE8FF", "#AC5CE0", "#D8D8E0", "#7A4C28", "#303038" };
+
+        void DrawWorkshop()
+        {
+            var cfg = LobbyCfg;
+            if (editW == null)
+            {
+                GUILayout.Label(IsHost ? "Eigene Waffen bauen: Verhalten wählen, Werte einstellen, Symbol malen. Max. 8 Stück."
+                                       : "Eigene Waffen des Hosts:", sSmall);
+                for (int i = 0; i < cfg.custom.Length; i++)
+                {
+                    var c = cfg.custom[i];
+                    GUILayout.BeginHorizontal();
+                    var r = GUILayoutUtility.GetRect(S(40), S(40), GUILayout.Width(S(40)), GUILayout.Height(S(40)));
+                    GUI.DrawTexture(r, ProcTex.IconSprite(c.icon, c.XColor(), new Vector2(0.5f, 0.5f)).texture, ScaleMode.ScaleToFit);
+                    GUILayout.Label(c.name + "  –  " + c.behavior + "  •  " + AmmoText(c.ammo) + "  •  " + Mathf.RoundToInt(c.damage) + " Schaden", sLabel);
+                    if (IsHost)
+                    {
+                        int ci = i;
+                        if (GUILayout.Button("Bearbeiten", sButton, GUILayout.Width(S(140)))) { var cl = c.Clone(); Defer(() => { editW = cl; editIdx = ci; }); }
+                        if (GUILayout.Button("X", sButton, GUILayout.Width(S(44))))
+                            EditCfg(x =>
+                            {
+                                var list = new System.Collections.Generic.List<CustomWeapon>(x.custom);
+                                if (ci < list.Count) list.RemoveAt(ci);
+                                x.custom = list.ToArray();
+                            });
+                    }
+                    GUILayout.EndHorizontal();
+                }
+                if (cfg.custom.Length == 0) GUILayout.Label("Noch keine eigenen Waffen.", sCenter);
+                if (IsHost && cfg.custom.Length < 8)
+                {
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("+ Neue Waffe", sButton)) Defer(() => { editW = CustomWeapon.Blank(); editW.Sanitize(); editIdx = -1; });
+                    if (GUILayout.Button("+ Vorlage Lenkrakete", sButton)) Defer(() => { editW = CustomWeapon.GuidedMissile(); editW.Sanitize(); editIdx = -1; });
+                    GUILayout.EndHorizontal();
+                }
+                return;
+            }
+
+            // ---- Editor ----
+            var e = editW;
+            int d;
+            if (Event.current.type == EventType.Layout) { edBehavior = e.behavior; edClusters = e.clusters > 0; }
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Name", sLabel, GUILayout.Width(S(90)));
+            e.name = GUILayout.TextField(e.name ?? "", 24, sField, GUILayout.Width(S(260)));
+            GUILayout.Label("Kurz", sLabel, GUILayout.Width(S(60)));
+            e.shortName = GUILayout.TextField(e.shortName ?? "", 8, sField, GUILayout.Width(S(130)));
+            GUILayout.EndHorizontal();
+
+            if (Stepper("Verhalten", e.behavior, out d))
+            {
+                int bi = System.Array.IndexOf(CustomWeapon.Behaviors, e.behavior);
+                int dd = d;
+                Defer(() => e.behavior = CustomWeapon.Behaviors[((bi + dd) % CustomWeapon.Behaviors.Length + CustomWeapon.Behaviors.Length) % CustomWeapon.Behaviors.Length]);
+            }
+            string beh = edBehavior ?? e.behavior;
+            GUILayout.Label("      " + Defs.BehaviorDesc(e.behavior), sTiny);
+            if (Stepper("Munition", AmmoText(e.ammo), out d)) e.ammo = StepAmmo(e.ammo, d);
+            if (Stepper("Schaden", Mathf.RoundToInt(e.damage).ToString(), out d)) e.damage = Mathf.Clamp(e.damage + d * 5f, 0f, 500f);
+            if (Stepper("Explosionsradius", e.radius + " px", out d)) e.radius = Mathf.Clamp(e.radius + d * 2, 0, 200);
+            if (Stepper(beh == "Strahl" ? "Reichweite" : "Geschwindigkeit", Mathf.RoundToInt(e.speed).ToString(), out d)) e.speed = Mathf.Clamp(e.speed + d * 50f, 50f, 3000f);
+            if (beh != "Strahl")
+            {
+                if (Stepper("Schwerkraft", Mathf.RoundToInt(e.gravity * 100) + " %", out d)) e.gravity = Mathf.Clamp(e.gravity + d * 0.1f, -2f, 5f);
+                if (Stepper("Wind-Einfluss", Mathf.RoundToInt(e.wind * 100) + " %", out d)) e.wind = Mathf.Clamp(e.wind + d * 0.1f, 0f, 5f);
+            }
+            if (beh == "Granate" || beh == "Mine")
+                if (Stepper("Zünder", e.fuse.ToString("0.0") + " s", out d)) e.fuse = Mathf.Clamp(e.fuse + d * 0.5f, 0.1f, 30f);
+            if (beh == "Granate")
+                if (Stepper("Abprall", Mathf.RoundToInt(e.bounce * 100) + " %", out d)) e.bounce = Mathf.Clamp01(e.bounce + d * 0.05f);
+            if (beh == "Rakete")
+            {
+                if (Stepper("Lenkbarkeit", Mathf.RoundToInt(e.turnRate) + " °/s", out d)) e.turnRate = Mathf.Clamp(e.turnRate + d * 20f, 10f, 720f);
+                if (Stepper("Treibstoff (lenkbar)", e.fuel.ToString("0.0") + " s", out d)) e.fuel = Mathf.Clamp(e.fuel + d * 0.5f, 0.5f, 20f);
+            }
+            if (Stepper("Splitter", e.clusters.ToString(), out d)) e.clusters = Mathf.Clamp(e.clusters + d, 0, 12);
+            if (edClusters && Stepper("Splitter-Schaden", Mathf.RoundToInt(e.clusterDamage).ToString(), out d)) e.clusterDamage = Mathf.Clamp(e.clusterDamage + d * 5f, 0f, 200f);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Beendet den Zug", sLabel, GUILayout.Width(S(300)));
+            if (GUILayout.Button(e.endsTurn ? "JA" : "NEIN (Werkzeug)", sButton, GUILayout.Width(S(270)))) e.endsTurn = !e.endsTurn;
+            GUILayout.EndHorizontal();
+
+            // ---- Design ----
+            GUILayout.Space(S(8));
+            GUILayout.Label("Design (12×12 Pixel) – Farbe wählen, dann ins Raster malen. „x“ = eigene Farbe:", sSmall);
+            GUILayout.BeginHorizontal();
+            foreach (var hex in ColorPresets)
+            {
+                Color pc;
+                ColorUtility.TryParseHtmlString(hex, out pc);
+                var r = GUILayoutUtility.GetRect(S(30), S(30), GUILayout.Width(S(30)), GUILayout.Height(S(30)));
+                var old = GUI.color;
+                GUI.color = pc;
+                GUI.DrawTexture(r, texWhite);
+                GUI.color = old;
+                if (e.color == hex) { GUI.color = Color.white; GUI.DrawTexture(new Rect(r.x, r.yMax - S(4), r.width, S(4)), texWhite); GUI.color = old; }
+                if (Event.current.type == EventType.MouseDown && r.Contains(Event.current.mousePosition)) { e.color = hex; paintCh = 'x'; Event.current.Use(); }
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            // Palette
+            GUILayout.BeginVertical(GUILayout.Width(S(120)));
+            var xc = e.XColor();
+            for (int i = 0; i < ProcTex.PaletteChars.Length; i += 2)
+            {
+                GUILayout.BeginHorizontal();
+                for (int k = i; k < i + 2 && k < ProcTex.PaletteChars.Length; k++)
+                {
+                    char ch = ProcTex.PaletteChars[k];
+                    var r = GUILayoutUtility.GetRect(S(50), S(30), GUILayout.Width(S(50)), GUILayout.Height(S(30)));
+                    var old = GUI.color;
+                    GUI.color = ch == '.' ? new Color(0.35f, 0.35f, 0.38f) : ProcTex.PaletteColor(ch, xc);
+                    GUI.DrawTexture(r, texWhite);
+                    GUI.color = old;
+                    ShadowLabel(r, ch == '.' ? "leer" : ch == 'x' ? "x" : "", sTinyCenter, Color.white);
+                    if (paintCh == ch) { GUI.color = Color.white; GUI.DrawTexture(new Rect(r.x, r.yMax - S(4), r.width, S(4)), texWhite); GUI.color = old; }
+                    if (Event.current.type == EventType.MouseDown && r.Contains(Event.current.mousePosition)) { paintCh = ch; Event.current.Use(); }
+                }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndVertical();
+
+            // Raster
+            float cell = S(22);
+            var area = GUILayoutUtility.GetRect(cell * 12, cell * 12, GUILayout.Width(cell * 12), GUILayout.Height(cell * 12));
+            var ev = Event.current;
+            for (int y = 0; y < 12; y++)
+                for (int x = 0; x < 12; x++)
+                {
+                    char ch = e.icon[y][x];
+                    var r = new Rect(area.x + x * cell, area.y + y * cell, cell - 1, cell - 1);
+                    var old = GUI.color;
+                    GUI.color = ch == '.' ? (((x + y) & 1) == 0 ? new Color(0.25f, 0.25f, 0.28f) : new Color(0.3f, 0.3f, 0.33f)) : ProcTex.PaletteColor(ch, xc);
+                    GUI.DrawTexture(r, texWhite);
+                    GUI.color = old;
+                }
+            if ((ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag) && area.Contains(ev.mousePosition))
+            {
+                int px = Mathf.Clamp((int)((ev.mousePosition.x - area.x) / cell), 0, 11);
+                int py = Mathf.Clamp((int)((ev.mousePosition.y - area.y) / cell), 0, 11);
+                var row = e.icon[py].ToCharArray();
+                row[px] = paintCh;
+                e.icon[py] = new string(row);
+                ev.Use();
+            }
+
+            // Vorschau
+            GUILayout.BeginVertical();
+            GUILayout.Label("Vorschau", sSmall);
+            var pr = GUILayoutUtility.GetRect(S(96), S(96), GUILayout.Width(S(96)), GUILayout.Height(S(96)));
+            GUI.DrawTexture(pr, ProcTex.IconSprite(e.icon, xc, new Vector2(0.5f, 0.5f)).texture, ScaleMode.ScaleToFit);
+            if (GUILayout.Button("Leeren", sButton, GUILayout.Width(S(140))))
+                for (int y = 0; y < 12; y++) e.icon[y] = "............";
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(S(8));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Speichern", sButton))
+            {
+                var saved = e.Clone();
+                saved.Sanitize();
+                int idx = editIdx;
+                EditCfg(x =>
+                {
+                    var list = new System.Collections.Generic.List<CustomWeapon>(x.custom);
+                    if (idx >= 0 && idx < list.Count) list[idx] = saved;
+                    else if (list.Count < 8) list.Add(saved);
+                    x.custom = list.ToArray();
+                });
+                Defer(() => editW = null);
+            }
+            if (GUILayout.Button("Abbrechen", sButton)) Defer(() => editW = null);
+            GUILayout.EndHorizontal();
+        }
+
+        // ---------------- Match-HUD ----------------
+
+        void ShadowLabel(Rect r, string text, GUIStyle st, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.75f * c.a);
+            GUI.Label(new Rect(r.x + S(1.5f), r.y + S(1.5f), r.width, r.height), text, st);
+            GUI.color = c;
+            GUI.Label(r, text, st);
+            GUI.color = old;
+        }
+
+        void DrawHudBtn(HudBtn b, string label, Color baseCol)
+        {
+            if (!b.Visible) return;
+            var old = GUI.color;
+            Color c = b.Held ? new Color(1f, 0.6f, 0.2f, 0.85f) : baseCol;
+            GUI.color = c;
+            GUI.DrawTexture(R(b.R), texWhite);
+            GUI.color = new Color(1f, 1f, 1f, 0.25f);
+            GUI.DrawTexture(R(b.R.x, b.R.y, b.R.width, 3), texWhite);
+            GUI.color = old;
+            ShadowLabel(R(b.R), label, sHudText, Color.white);
+        }
+
+        void DrawMatch()
+        {
+            var w = World;
+            if (w == null || view == null) return;
+            var cam = rig.Cam;
+
+            // Namen + HP über den Bots
+            for (int i = 0; i < w.Bots.Count; i++)
+            {
+                var b = w.Bots[i];
+                if (!b.Alive) continue;
+                var team = w.Team(b.Team);
+                Vector3 sp = cam.WorldToScreenPoint(Defs.ToWorld(view.BotRenderPos(i)) + new Vector3(0f, 1.7f, 0f));
+                if (sp.z < 0f) continue;
+                float x = sp.x, y = Screen.height - sp.y;
+                Color tc = team != null ? (Color)team.Color : Color.white;
+                ShadowLabel(new Rect(x - S(70), y - S(34), S(140), S(20)), b.Name, sSmallCenter, tc);
+                ShadowLabel(new Rect(x - S(70), y - S(16), S(140), S(20)), Mathf.CeilToInt(Mathf.Max(0f, b.Hp)).ToString(), sSmallCenter, Color.white);
+            }
+
+            // Schadenszahlen
+            foreach (var f in floats)
+            {
+                Vector3 sp = cam.WorldToScreenPoint(new Vector3(f.Pos.x, f.Pos.y, 0f));
+                float a = Mathf.Clamp01(1.6f - f.T);
+                var c = f.Col; c.a = a;
+                ShadowLabel(new Rect(sp.x - S(60), Screen.height - sp.y - S(14), S(120), S(28)), f.Text, sHudText, c);
+            }
+
+            // Team-Übersicht
+            GUI.Box(R(teamPanel), GUIContent.none, sPanel);
+            float maxHp = 1f;
+            foreach (var t in w.Teams) maxHp = Mathf.Max(maxHp, w.TeamMaxHp(t.Id));
+            for (int i = 0; i < w.Teams.Count; i++)
+            {
+                var t = w.Teams[i];
+                float y0 = teamPanel.y + 8 + i * 34;
+                float hp = w.TeamHp(t.Id);
+                string nm = t.Name + (t.Connected ? "" : " (weg)");
+                ShadowLabel(R(teamPanel.x + 10, y0 - 2, 230, 20), nm + "  " + Mathf.CeilToInt(hp), sTiny, t.Color);
+                // Ein Abschnitt pro Figur, getrennt durch Linien
+                var old = GUI.color;
+                float barX = teamPanel.x + 10, barW = 228f * Mathf.Clamp01(w.TeamMaxHp(t.Id) / maxHp), barY = y0 + 18, barH = 9f;
+                GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                GUI.DrawTexture(R(barX, barY, barW, barH), texWhite);
+                float teamMax = Mathf.Max(1f, w.TeamMaxHp(t.Id));
+                float x = barX;
+                bool first = true;
+                foreach (var b in w.Bots)
+                {
+                    if (b.Team != t.Id) continue;
+                    float segW = barW * b.MaxHp / teamMax;
+                    float fill = b.Alive ? Mathf.Clamp01(b.Hp / b.MaxHp) : 0f;
+                    bool isActive = w.ActiveBot == b.Id && w.Phase != Phase.GameOver;
+                    Color tc = t.Color;
+                    GUI.color = isActive ? Color.Lerp(tc, Color.white, 0.35f) : tc;
+                    if (fill > 0f) GUI.DrawTexture(R(x, barY, segW * fill, barH), texWhite);
+                    if (!b.Alive)
+                    {
+                        GUI.color = new Color(0.6f, 0.1f, 0.1f, 0.45f);
+                        GUI.DrawTexture(R(x, barY, segW, barH), texWhite);
+                    }
+                    if (!first)
+                    {
+                        GUI.color = new Color(0.05f, 0.03f, 0.06f, 1f);
+                        GUI.DrawTexture(R(x - 1f, barY - 2f, 2f, barH + 4f), texWhite);
+                    }
+                    first = false;
+                    x += segW;
+                }
+                GUI.color = old;
+            }
+
+            // Timer + Wind
+            Rect tr = new Rect(VW / 2f - 80, 10, 160, 74);
+            GUI.Box(R(tr), GUIContent.none, sPanel);
+            string tt = "";
+            string cap = "";
+            switch (w.Phase)
+            {
+                case Phase.Turn: tt = Mathf.CeilToInt(Mathf.Max(0f, w.Timer)).ToString(); cap = "ZUG"; break;
+                case Phase.Retreat: tt = Mathf.CeilToInt(Mathf.Max(0f, w.Timer)).ToString(); cap = "RÜCKZUG!"; break;
+                case Phase.Settle: tt = "…"; cap = "BITTE WARTEN"; break;
+                case Phase.GameOver: tt = "-"; cap = "ENDE"; break;
+            }
+            Color tcol = w.Phase == Phase.Turn && w.Timer < 6f ? new Color(1f, 0.35f, 0.3f) : Color.white;
+            ShadowLabel(R(tr.x, tr.y + 2, tr.width, 46), tt, sBig, tcol);
+            ShadowLabel(R(tr.x, tr.y + 46, tr.width, 22), cap, sSmallCenter, new Color(0.9f, 0.8f, 0.7f));
+
+            Rect wr = new Rect(VW / 2f - 110, 92, 220, 14);
+            {
+                var old = GUI.color;
+                GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                GUI.DrawTexture(R(wr), texWhite);
+                GUI.color = new Color(0.5f, 0.9f, 1f, 0.95f);
+                float half = wr.width / 2f;
+                float len = Mathf.Abs(w.Wind) * half;
+                float x0 = w.Wind >= 0 ? wr.x + half : wr.x + half - len;
+                GUI.DrawTexture(R(x0, wr.y + 2, len, wr.height - 4), texWhite);
+                GUI.color = Color.white;
+                GUI.DrawTexture(R(wr.x + half - 1, wr.y - 2, 2, wr.height + 4), texWhite);
+                GUI.color = old;
+                string arrowTxt = w.Wind > 0.05f ? "Wind >>" : w.Wind < -0.05f ? "<< Wind" : "Windstill";
+                ShadowLabel(R(wr.x, wr.y + 14, wr.width, 20), arrowTxt, sSmallCenter, new Color(0.8f, 0.95f, 1f));
+            }
+
+            // Sudden Death / Jetpack
+            {
+                string sdInfo = "";
+                Color sdCol = new Color(0.75f, 1f, 0.5f);
+                if (w.AcidRising) { sdInfo = "DIE SÄURE STEIGT!"; sdCol = new Color(0.6f, 1f, 0.3f); }
+                else if (w.SuddenDeathTurn > 0)
+                {
+                    if (w.Round < w.SuddenDeathTurn) sdInfo = "Runde " + Mathf.Max(1, w.Round) + "  •  Säure steigt nach Runde " + w.SuddenDeathTurn;
+                    else { sdInfo = "Runde " + w.Round + "  •  SUDDEN DEATH – Säure steigt nach jeder Runde"; sdCol = new Color(1f, 0.5f, 0.3f); }
+                }
+                else sdInfo = "Runde " + Mathf.Max(1, w.Round);
+                if (sdInfo.Length > 0) ShadowLabel(R(wr.x - 60, wr.y + 34, wr.width + 120, 20), sdInfo, sSmallCenter, sdCol);
+
+                if (w.JetActive)
+                {
+                    Rect fr = new Rect(VW / 2f - 100, 152, 200, 12);
+                    var old = GUI.color;
+                    GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                    GUI.DrawTexture(R(fr), texWhite);
+                    GUI.color = new Color(1f, 0.6f, 0.2f, 0.95f);
+                    GUI.DrawTexture(R(fr.x, fr.y, fr.width * Mathf.Clamp01(w.JetFuel / (Defs.JetFuel * 1.5f)), fr.height), texWhite);
+                    GUI.color = old;
+                    ShadowLabel(R(fr.x, fr.y + 12, fr.width, 20), "Treibstoff", sSmallCenter, Color.white);
+                }
+            }
+
+            // Banner
+            if (Time.time < bannerUntil)
+            {
+                float a = Mathf.Clamp01((bannerUntil - Time.time) * 2f);
+                var c = bannerCol; c.a = a;
+                ShadowLabel(R(0, VH * 0.42f, VW, 50), banner, sBig, c);
+            }
+
+            // Waffenleiste
+            var at = w.ActiveTeam;
+            bool anyWeap = false;
+            for (int bi = 0; bi < barIdx.Count; bi++)
+            {
+                int i = barIdx[bi];
+                var btn = bWeap[i];
+                if (!btn.Visible || at == null) continue;
+                anyWeap = true;
+                var def = Defs.Def(i);
+                int ammo = i < at.Ammo.Length ? at.Ammo[i] : 0;
+                bool sel = (int)w.Weapon == i;
+                bool empty = !Defs.HasAmmo(at, i);
+                Color bc = sel ? new Color(1f, 0.55f, 0.15f, 0.95f) : empty ? new Color(0.2f, 0.2f, 0.2f, 0.7f) : new Color(0.16f, 0.12f, 0.16f, 0.9f);
+                string key = bi < 9 ? (bi + 1).ToString() : bi == 9 ? "0" : "";
+                DrawHudBtn(btn, "", bc);
+                var ic = ProcTex.WeaponIcon(i).texture;
+                var oldc = GUI.color;
+                GUI.color = empty ? new Color(1f, 1f, 1f, 0.35f) : Color.white;
+                GUI.DrawTexture(R(btn.R.x + (btn.R.width - 30f) / 2f, btn.R.y + 3f, 30f, 30f), ic, ScaleMode.ScaleToFit);
+                GUI.color = oldc;
+                if (key.Length > 0) ShadowLabel(R(btn.R.x + 3, btn.R.y + 1, 20, 16), key, sTiny, new Color(1f, 1f, 1f, 0.7f));
+                ShadowLabel(R(btn.R.x, btn.R.y + 32, btn.R.width, 24), def.Short + " " + (ammo < 0 ? "∞" : ammo + "x"), sTinyCenter, Color.white);
+            }
+            if (anyWeap)
+            {
+                var def = Defs.Def((int)w.Weapon);
+                var r0 = bWeap[barIdx[0]].R;
+                var rl = bWeap[barIdx[barIdx.Count - 1]].R;
+                float ty = touchUi ? rl.y + rl.height + 6 : r0.y - 30;
+                ShadowLabel(R(0, ty, VW, 26), def.Name + " – " + def.Desc, sSmallCenter, new Color(1f, 0.9f, 0.75f));
+            }
+
+            // Touch-Steuerung
+            var bc2 = new Color(0.12f, 0.1f, 0.14f, 0.6f);
+            DrawHudBtn(bLeft, "<", bc2);
+            DrawHudBtn(bRight, ">", bc2);
+            bool buildMode = w.Weapon == WeaponId.Girder;
+            bool craneMode = w.Weapon == WeaponId.ScrapRain && w.Phase == Phase.Turn && !w.HasFired;
+            DrawHudBtn(bUp, buildMode ? "Drehen\n+" : craneMode ? "Ziel\nhoch" : "Zielen\nhoch", bc2);
+            DrawHudBtn(bDown, buildMode ? "Drehen\n-" : craneMode ? "Ziel\nrunter" : "Zielen\nrunter", bc2);
+            DrawHudBtn(bJump, w.JetActive ? "Jetpack\naus" : craneMode ? "Richtung\nwechseln" : "Springen\n(2x Salto)", bc2);
+            string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
+            DrawHudBtn(bFire, fireLabel, new Color(0.6f, 0.15f, 0.1f, 0.7f));
+            DrawHudBtn(bMenu, "Menü", new Color(0.12f, 0.1f, 0.14f, 0.75f));
+            DrawHudBtn(bWeapons, weaponMenu ? "Waffen\nzu" : "Waffen", bc2);
+
+            // Waffen-Info: dauerhaft beim Zielen, auf der Seite, in die NICHT gezielt wird; beim Abfeuern weg
+            var act = w.Active;
+            if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null)
+            {
+                int wi = (int)w.Weapon;
+                var cd = Defs.Def(wi);
+                int am = wi < at.Ammo.Length ? at.Ammo[wi] : 0;
+                bool leftSide = act.Facing > 0; // schaut nach rechts → Kasten links
+                float ph = 172f;
+                float py = leftSide ? Mathf.Max(170f, teamPanel.yMax + 10f) : (touchUi ? 74f : 170f);
+                Rect ir = new Rect(leftSide ? 12f : VW - 316f, py, 304f, ph);
+                GUI.Box(R(ir), GUIContent.none, sPanel);
+                GUI.DrawTexture(R(ir.x + 8, ir.y + 8, 36, 36), ProcTex.WeaponIcon(wi).texture, ScaleMode.ScaleToFit);
+                ShadowLabel(R(ir.x + 52, ir.y + 12, 244, 28), cd.Name + "  " + (am < 0 ? "∞" : am + "x"), sSmall, new Color(1f, 0.75f, 0.35f));
+                ShadowLabel(R(ir.x + 10, ir.y + 48, 286, 46), cd.Desc, sTiny, Color.white);
+                ShadowLabel(R(ir.x + 10, ir.y + 94, 286, 52), Defs.HowTo(wi, touchUi), sTiny, new Color(0.75f, 0.95f, 1f));
+                ShadowLabel(R(ir.x + 10, ir.y + ph - 24, 286, 20), touchUi ? "„Waffen“-Knopf: andere Waffe" : "Rechtsklick: andere Waffe", sTiny, new Color(1f, 1f, 1f, 0.6f));
+            }
+
+            // Lenkrakete in der Luft?
+            if (IsMyTurn())
+                foreach (var pr in w.Projs)
+                    if (!pr.Frag && Defs.IsCustom((int)pr.Kind) && Defs.Custom((int)pr.Kind).behavior == "Rakete")
+                    {
+                        ShadowLabel(R(0, VH * 0.3f, VW, 30), "Rakete lenken: A/D bzw. < >", sSmallCenter, new Color(1f, 0.85f, 0.5f));
+                        break;
+                    }
+
+            // Steuerungshilfe am PC
+            if (!touchUi && IsMyTurn())
+                ShadowLabel(R(14, VH - 28, VW - 28, 22),
+                    "A/D laufen  •  W/S/Maus zielen  •  Shift/Linksklick = feuern  •  Leertaste springen (2x = Salto)  •  Rechtsklick: Waffen (dann Mausrad)  •  1-0, Q/E  •  Mausrad: Zoom  •  Rechts ziehen: Kamera",
+                    sTiny, new Color(1f, 1f, 1f, 0.8f));
+            else if (!IsMyTurn() && w.Phase != Phase.GameOver && at != null)
+                ShadowLabel(R(0, VH - 34, VW, 24), at.Name + " ist am Zug …", sSmallCenter, new Color(1f, 1f, 1f, 0.8f));
+
+            // Spielende
+            if (w.Phase == Phase.GameOver)
+            {
+                BeginPanel(560, 280);
+                var wt = w.Winner >= 0 ? w.Team((byte)w.Winner) : null;
+                string txt = wt != null ? wt.Name + " gewinnt!" : "Unentschieden!";
+                var old = GUI.color;
+                if (wt != null) GUI.color = wt.Color;
+                GUILayout.Label(txt, sBig, GUILayout.Height(S(70)));
+                GUI.color = old;
+                if (IsHost)
+                {
+                    if (GUILayout.Button("Zurück zur Lobby", sButton))
+                        net.SendToServer(MsgIO.Build(MsgType.RequestLobby, null));
+                }
+                else GUILayout.Label("Warte auf den Host …", sCenter);
+                if (GUILayout.Button("Spiel verlassen", sButton)) Leave();
+                EndPanel();
+            }
+            else if (paused)
+            {
+                BeginPanel(480, 330);
+                GUILayout.Label("Menü", sBig, GUILayout.Height(S(50)));
+                GUILayout.Label("Das Spiel läuft für alle anderen weiter.", sSmall);
+                if (GUILayout.Button("Weiter", sButton)) paused = false;
+                if (GUILayout.Button("Touch-Steuerung: " + (touchUi ? "AN" : "AUS"), sButton))
+                {
+                    touchUi = !touchUi;
+                    PlayerPrefs.SetInt("sb_touch", touchUi ? 1 : 0);
+                }
+                if (IsHost && GUILayout.Button("Match abbrechen → Lobby", sButton))
+                {
+                    paused = false;
+                    net.SendToServer(MsgIO.Build(MsgType.RequestLobby, null));
+                }
+                if (GUILayout.Button("Spiel verlassen", sButton)) Leave();
+                EndPanel();
+            }
+        }
+    }
+}
