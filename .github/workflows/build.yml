@@ -113,6 +113,8 @@ jobs:
           "path=$p" >> $env:GITHUB_OUTPUT
 
       - name: Unity-Build
+        id: unity1
+        continue-on-error: true
         uses: buildalon/unity-action@v3
         env:
           ANDROID_KEYSTORE_NAME: ${{ matrix.targetPlatform == 'Android' && 'clunks.keystore' || '' }}
@@ -125,6 +127,34 @@ jobs:
           project-path: ${{ github.workspace }}
           build-target: ${{ matrix.targetPlatform }}
           log-name: Build-${{ matrix.targetPlatform }}
+          args: >-
+            -quit -batchmode -nographics
+            -executeMethod Clunks.EditorTools.CIBuild.Build
+            -customBuildTarget ${{ matrix.targetPlatform }}
+            -customBuildPath ${{ steps.out.outputs.path }}
+            -buildVersion ${{ needs.version.outputs.version }}
+
+
+      - name: Paket-Cache leeren (nach Fehlschlag)
+        if: steps.unity1.outcome == 'failure'
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\Unity\cache\upm", "Library\PackageCache", "Temp"
+          Write-Host "Paket-Cache geleert, zweiter Versuch folgt."
+
+      - name: Unity-Build (zweiter Versuch)
+        if: steps.unity1.outcome == 'failure'
+        uses: buildalon/unity-action@v3
+        env:
+          ANDROID_KEYSTORE_NAME: ${{ matrix.targetPlatform == 'Android' && 'clunks.keystore' || '' }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYALIAS_NAME: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          ANDROID_KEYALIAS_PASS: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          ANDROID_VERSION_CODE: ${{ needs.version.outputs.code }}
+          VERSION: ${{ needs.version.outputs.version }}
+        with:
+          project-path: ${{ github.workspace }}
+          build-target: ${{ matrix.targetPlatform }}
+          log-name: Build-${{ matrix.targetPlatform }}-retry
           args: >-
             -quit -batchmode -nographics
             -executeMethod Clunks.EditorTools.CIBuild.Build
