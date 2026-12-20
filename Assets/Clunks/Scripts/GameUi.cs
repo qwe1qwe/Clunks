@@ -321,7 +321,7 @@ namespace Clunks
                     Defer(() =>
                     {
                         lobbyTab = ti;
-                        if (ti == 4 && string.IsNullOrEmpty(jsonText)) jsonText = LobbyCfg.ToJson(true);
+                        if (ti == 4) SelectJsonSection(jsonSec);
                     });
                 }
                 GUI.color = old;
@@ -469,14 +469,88 @@ namespace Clunks
             net.SendToServer(MsgIO.Build(MsgType.SetConfig, w => w.Write(json)));
         }
 
+        ModSections.Section jsonSec = new ModSections.Section { Kind = ModSections.Kind.Rules, Label = "Regeln" };
+        Vector2 jsonListScroll;
+
+        void SelectJsonSection(ModSections.Section sec)
+        {
+            jsonSec = sec;
+            jsonText = ModSections.Get(LobbyCfg, sec);
+            jsonScroll = Vector2.zero;
+            jsonStatus = "";
+        }
+
+        /// <summary>Übernimmt ein neues Regelwerk und zeigt den Abschnitt danach neu an.</summary>
+        void ApplyJsonResult(ModConfig c, string msg, ModSections.Section? select = null)
+        {
+            SendConfig(c.ToJson(false));
+            var list = ModSections.List(c);
+            var want = select ?? jsonSec;
+            var found = list.Find(x => ModSections.Same(x, want));
+            jsonSec = found.Label != null ? found : list[0];
+            jsonText = ModSections.Get(c, jsonSec);
+            jsonStatus = msg;
+        }
+
         void DrawJson()
         {
+            var cfg = LobbyCfg;
+            var list = ModSections.List(cfg);
+            if (!list.Exists(x => ModSections.Same(x, jsonSec)))
+            {
+                var first = list[0];
+                Defer(() => SelectJsonSection(first));
+            }
+
             GUILayout.Label(IsHost
-                ? "Hier kannst du alle Regeln als JSON bearbeiten oder eine Mod einfügen. „Übernehmen“ schickt sie an alle."
-                : "Das aktuelle Regelwerk des Hosts. Du kannst es kopieren und selbst als Host einfügen.", sTiny);
+                ? "Jeder Abschnitt ist ein eigenes JSON. Links auswählen, rechts bearbeiten, „Übernehmen“ schickt ihn an alle."
+                : "Die Abschnitte des Hosts. Du kannst sie kopieren und selbst als Host einfügen.", sTiny);
+
+            float viewH = S(IsHost ? 300 : 340);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Aktuelle Regeln laden", sButton)) { jsonText = LobbyCfg.ToJson(true); jsonStatus = ""; }
-            if (GUILayout.Button("Kopieren", sButton)) { GUIUtility.systemCopyBuffer = jsonText; jsonStatus = "In die Zwischenablage kopiert."; }
+
+            // ---- Abschnittsliste ----
+            jsonListScroll = GUILayout.BeginScrollView(jsonListScroll, false, true, GUILayout.Width(S(250)), GUILayout.Height(viewH));
+            HandleWheel(ref jsonListScroll);
+            var small = new GUIStyle(sButton) { fontSize = Fs(13), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
+            foreach (var sec in list)
+            {
+                var old = GUI.color;
+                if (ModSections.Same(sec, jsonSec)) GUI.color = new Color(1f, 0.7f, 0.4f);
+                if (GUILayout.Button(sec.Label, small, GUILayout.Height(S(34))))
+                {
+                    var sel = sec;
+                    Defer(() => SelectJsonSection(sel));
+                }
+                GUI.color = old;
+            }
+            GUILayout.EndScrollView();
+
+            // ---- Editor ----
+            GUILayout.BeginVertical();
+            GUILayout.Label(jsonSec.Label ?? "", sSmall);
+            var ta = new GUIStyle(sField) { fixedHeight = 0, wordWrap = true, fontSize = Fs(14) };
+            float edH = viewH - S(34);
+            float innerW = S(820 - 48) - S(250) - S(78);
+            float textH = Mathf.Max(edH, ta.CalcHeight(new GUIContent(jsonText ?? ""), innerW - S(20)) + S(20));
+            GUILayout.BeginHorizontal();
+            jsonScroll = GUILayout.BeginScrollView(jsonScroll, false, true, GUILayout.Height(edH), GUILayout.Width(innerW));
+            HandleWheel(ref jsonScroll);
+            jsonText = GUILayout.TextArea(jsonText ?? "", ta, GUILayout.Height(textH));
+            GUILayout.EndScrollView();
+            GUILayout.BeginVertical(GUILayout.Width(S(60)));
+            if (GUILayout.Button("Auf", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Max(0f, jsonScroll.y - edH * 0.8f);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Ab", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Min(textH - edH, jsonScroll.y + edH * 0.8f);
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+
+            // ---- Knöpfe ----
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Neu laden", sButton)) { jsonText = ModSections.Get(cfg, jsonSec); jsonStatus = ""; }
+            if (GUILayout.Button("Kopieren", sButton)) { WebBridge.Copy(jsonText); jsonStatus = "Abschnitt kopiert."; }
             if (GUILayout.Button("Einfügen", sButton)) { jsonText = GUIUtility.systemCopyBuffer ?? ""; jsonStatus = ""; }
             GUILayout.EndHorizontal();
             if (IsHost)
@@ -484,42 +558,52 @@ namespace Clunks
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Übernehmen", sButton))
                 {
-                    try
+                    string txt = jsonText;
+                    var sec = jsonSec;
+                    Defer(() =>
                     {
-                        var c = ModConfig.FromJson(jsonText);
-                        SendConfig(c.ToJson(false));
-                        jsonText = c.ToJson(true);
-                        jsonStatus = "Übernommen: " + c.modName;
-                    }
-                    catch (System.Exception e) { jsonStatus = "Fehler im JSON: " + e.Message; }
+                        try
+                        {
+                            var c = ModSections.Apply(LobbyCfg, sec, txt);
+                            if (sec.Kind == ModSections.Kind.Custom && sec.Index < 0)
+                                ApplyJsonResult(c, "Neue eigene Waffe hinzugefügt.",
+                                    new ModSections.Section { Kind = ModSections.Kind.Custom, Index = c.custom.Length - 1 });
+                            else ApplyJsonResult(c, "Übernommen: " + sec.Label);
+                        }
+                        catch (System.Exception e) { jsonStatus = "Fehler im JSON: " + e.Message; }
+                    });
                 }
-                if (GUILayout.Button("Standard wiederherstellen", sButton))
+                if (jsonSec.Kind == ModSections.Kind.Custom && jsonSec.Index >= 0)
                 {
-                    var c = ModConfig.Default();
-                    SendConfig(c.ToJson(false));
-                    jsonText = c.ToJson(true);
-                    jsonStatus = "Standardregeln aktiv.";
+                    if (GUILayout.Button("Waffe löschen", sButton))
+                    {
+                        int idx = jsonSec.Index;
+                        Defer(() => ApplyJsonResult(ModSections.RemoveCustom(LobbyCfg, idx), "Eigene Waffe gelöscht.",
+                            new ModSections.Section { Kind = ModSections.Kind.Rules }));
+                    }
+                    if (GUILayout.Button("Als neue Waffe", sButton))
+                    {
+                        string txt = jsonText;
+                        Defer(() =>
+                        {
+                            try
+                            {
+                                var c = ModSections.AddCustom(LobbyCfg, txt);
+                                ApplyJsonResult(c, "Als neue eigene Waffe hinzugefügt.",
+                                    new ModSections.Section { Kind = ModSections.Kind.Custom, Index = c.custom.Length - 1 });
+                            }
+                            catch (System.Exception e) { jsonStatus = "Fehler: " + e.Message; }
+                        });
+                    }
+                }
+                else if (jsonSec.Kind != ModSections.Kind.Custom && GUILayout.Button("Abschnitt zurücksetzen", sButton))
+                {
+                    var sec = jsonSec;
+                    Defer(() => ApplyJsonResult(ModSections.Reset(LobbyCfg, sec), "Auf Standard zurückgesetzt: " + sec.Label));
                 }
                 GUILayout.EndHorizontal();
             }
             if (!string.IsNullOrEmpty(jsonStatus)) GUILayout.Label(jsonStatus, sSmall);
-
-            // Eigene Scroll-Ansicht mit fester Höhe; Mausrad, Scrollbalken und Hoch/Runter-Knöpfe (Touch)
-            var ta = new GUIStyle(sField) { fixedHeight = 0, wordWrap = true, fontSize = Fs(14) };
-            float viewH = S(IsHost ? 230 : 290);
-            float innerW = S(820 - 48) - S(70);
-            float textH = Mathf.Max(viewH, ta.CalcHeight(new GUIContent(jsonText ?? ""), innerW - S(20)) + S(20));
-            GUILayout.BeginHorizontal();
-            jsonScroll = GUILayout.BeginScrollView(jsonScroll, false, true, GUILayout.Height(viewH), GUILayout.Width(innerW));
-            HandleWheel(ref jsonScroll);
-            jsonText = GUILayout.TextArea(jsonText ?? "", ta, GUILayout.Height(textH));
-            GUILayout.EndScrollView();
-            GUILayout.BeginVertical(GUILayout.Width(S(60)));
-            if (GUILayout.Button("Auf", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Max(0f, jsonScroll.y - viewH * 0.8f);
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Ab", sButton, GUILayout.Width(S(56)))) jsonScroll.y = Mathf.Min(textH - viewH, jsonScroll.y + viewH * 0.8f);
-            GUILayout.EndVertical();
-            GUILayout.EndHorizontal();
         }
 
         /// <summary>Mausrad in der zuletzt begonnenen Scroll-Ansicht – funktioniert auch, wenn ein Textfeld den Fokus hat.</summary>

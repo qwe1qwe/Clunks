@@ -28,6 +28,7 @@ namespace Clunks
         public float Hp, MaxHp;
         public bool Alive = true, Grounded;
         public bool FloatUsed;       // Schwimmbojen schon verbraucht (nur Server)
+        public bool Sunk;            // in die Säure gefallen – treibt, bis sie explodiert
         public sbyte Facing = 1;
         public float Aim = 20f;      // Grad, relativ zur Blickrichtung
     }
@@ -83,6 +84,7 @@ namespace Clunks
         public int Round;                // aktuelle Runde (jedes Team einmal dran = 1 Runde)
         public bool AcidRising;          // Säure steigt gerade (Animation für alle)
         public int AcidTarget;           // Zielpegel beim Steigen
+        public int DeathFocus = -1;      // Figur, die gleich explodiert (Kamera zoomt hin)
 
         public TeamState Team(byte id)
         {
@@ -238,6 +240,7 @@ namespace Clunks
             w.Write((short)Round);
             w.Write(AcidRising);
             w.Write((short)AcidTarget);
+            w.Write((short)DeathFocus);
 
             foreach (var t in Teams)
             {
@@ -251,6 +254,7 @@ namespace Clunks
                 w.Write(b.Hp);
                 w.Write(b.Alive);
                 w.Write(b.Grounded);
+                w.Write(b.Sunk);
                 w.Write(b.Facing);
                 w.Write(b.Aim);
             }
@@ -294,6 +298,7 @@ namespace Clunks
             Round = r.ReadInt16();
             AcidRising = r.ReadBoolean();
             AcidTarget = r.ReadInt16();
+            DeathFocus = r.ReadInt16();
 
             foreach (var t in Teams)
             {
@@ -307,6 +312,7 @@ namespace Clunks
                 b.Hp = r.ReadSingle();
                 b.Alive = r.ReadBoolean();
                 b.Grounded = r.ReadBoolean();
+                b.Sunk = r.ReadBoolean();
                 b.Facing = r.ReadSByte();
                 b.Aim = r.ReadSingle();
             }

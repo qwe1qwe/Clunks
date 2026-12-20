@@ -75,8 +75,8 @@ namespace Clunks
         bool lastAcidRising;
         int lastWeaponShown = -1;
         float weaponInfoUntil;
-        Vector2 drownPos;
-        float drownFocusUntil;
+        float deathCamUntil;
+        Vector3 deathCamPos;
         Vector2 lastMouse, lastPanMouse;
         bool mouseFiring;
         sbyte sMove, sAim;
@@ -525,11 +525,6 @@ namespace Clunks
                     var p = r.ReadV2();
                     fx.Splash(p / Defs.PPU);
                     Sfx.Play(Snd.Splash, p / Defs.PPU, 0.7f);
-                    if (World != null && World.AcidRising)
-                    {
-                        drownPos = p / Defs.PPU;
-                        drownFocusUntil = Time.time + 1.3f;
-                    }
                     break;
                 }
                 case MsgType.EvTracer:
@@ -1063,29 +1058,39 @@ namespace Clunks
         {
             var w = World;
             rig.OverrideSize = 0f;
-            if (Time.time < drownFocusUntil)
+            if (w.DeathFocus >= 0 && w.DeathFocus < w.Bots.Count)
             {
-                // gerade ertrunken: kurz auf die Stelle zoomen
-                rig.Follow(drownPos);
+                // Figur, die gleich explodiert: heranzoomen (eine nach der anderen)
+                rig.ReleaseManual();
+                if (w.Bots[w.DeathFocus].Alive)
+                {
+                    deathCamPos = Defs.ToWorld(view.BotRenderPos(w.DeathFocus));
+                    rig.Follow(deathCamPos + new Vector3(0f, 1f, 0f));
+                    rig.OverrideSize = 7.5f;
+                }
+                else
+                {
+                    rig.Follow(deathCamPos);   // gerade explodiert: Explosion ansehen
+                    rig.OverrideSize = 9f;
+                }
+                deathCamUntil = Time.time + 1.0f;
+                return;
+            }
+            if (Time.time < deathCamUntil)
+            {
+                // nach der Explosion kurz dranbleiben
+                rig.Follow(deathCamPos);
                 rig.OverrideSize = 9f;
                 return;
             }
             if (w.AcidRising)
             {
-                // Figur, die als Nächstes ertrinkt, heranzoomen – sonst Überblick über die Säure
-                BotState doomed = null;
-                foreach (var b in w.Bots)
-                    if (b.Alive && b.Pos.y - Defs.BotRadius * 0.5f < w.AcidTarget && (doomed == null || b.Pos.y < doomed.Pos.y)) doomed = b;
-                if (doomed != null)
-                {
-                    rig.Follow(Defs.ToWorld(view.BotRenderPos(doomed.Id)));
-                    rig.OverrideSize = 9f;
-                }
-                else
-                {
-                    rig.Follow(new Vector2(rig.Pos.x, w.AcidLevel / Defs.PPU + 7f));
-                    rig.AutoMin = 20f;
-                }
+                // Säure steigt: ganze Karte zeigen
+                rig.ReleaseManual();
+                float mw = Defs.MapW / Defs.PPU, mh = Defs.MapH / Defs.PPU;
+                float aspect = Mathf.Max(0.5f, rig.Cam.aspect);
+                rig.Follow(new Vector2(mw * 0.5f, mh * 0.5f + 2f));
+                rig.OverrideSize = Mathf.Max(mh * 0.5f + 5f, mw * 0.5f / aspect + 2f);
                 return;
             }
             Vector2? f = view.ProjFollow;

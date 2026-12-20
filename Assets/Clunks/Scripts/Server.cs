@@ -457,10 +457,10 @@ namespace Clunks
             switch (w.Phase)
             {
                 case Phase.Turn:
-                    if (a == null || !a.Alive || w.Timer <= 0f) EnterSettle();
+                    if (a == null || !a.Alive || a.Sunk || w.Timer <= 0f) EnterSettle();
                     break;
                 case Phase.Retreat:
-                    if (a == null || !a.Alive || w.Timer <= 0f) EnterSettle();
+                    if (a == null || !a.Alive || a.Sunk || w.Timer <= 0f) EnterSettle();
                     break;
                 case Phase.Settle:
                     UpdateSettle(dt);
@@ -519,23 +519,32 @@ namespace Clunks
                 if (!Lingering(p)) { busy = true; break; }
             if (!busy)
                 foreach (var b in w.Bots)
-                    if (b.Alive && !b.Grounded) { busy = true; break; }
+                    if (b.Alive && !b.Sunk && !b.Grounded) { busy = true; break; }
 
             if (busy && settleT < 12f) return;
             if (settleT < 1.2f) return; // Zeit, um die Explosion zu sehen
 
-            // Zerstörte Bots explodieren nacheinander (Kettenreaktionen möglich!)
+            // Zerstörte Figuren explodieren nacheinander – jede erst, wenn die Kamera bei ihr ist
+            // (Kettenreaktionen möglich!)
             foreach (var b in w.Bots)
             {
-                if (b.Alive && b.Hp <= 0f)
+                if (b.Alive && (b.Hp <= 0f || b.Sunk))
                 {
+                    if (w.DeathFocus != b.Id)
+                    {
+                        w.DeathFocus = b.Id;   // Kamera fährt hin und zoomt heran
+                        settleWait = 1.2f;
+                        return;
+                    }
                     b.Alive = false;
                     b.Hp = 0f;
+                    b.Sunk = false;
                     Explode(b.Pos, 22, 20f, 2);
-                    settleWait = 0.9f;
+                    settleWait = 1.4f;         // Explosion ansehen, dann die nächste Figur
                     return;
                 }
             }
+            w.DeathFocus = -1;
 
             if (CheckWin()) return;
 
@@ -546,11 +555,8 @@ namespace Clunks
                 acidF = w.AcidLevel;
                 acidTarget = w.AcidLevel + Defs.AcidRisePerTurn;
                 w.AcidTarget = (int)acidTarget;
-                // Wenn Figuren ertrinken werden, langsamer steigen, damit die Kamera sie zeigen kann
-                int doomed = 0;
-                foreach (var b in w.Bots) if (b.Alive && b.Pos.y - R * 0.5f < acidTarget) doomed++;
-                float dur = doomed > 0 ? 2.5f + 1.3f * Mathf.Min(doomed, 4) : 2.2f;
-                acidRate = Mathf.Max(6f, Defs.AcidRisePerTurn / dur);
+                // gut sichtbar in der Gesamtansicht steigen; Ertrunkene explodieren danach einzeln
+                acidRate = Mathf.Max(6f, Defs.AcidRisePerTurn / 2.8f);
                 w.AcidRising = true;
                 return;
             }
@@ -1161,6 +1167,14 @@ namespace Clunks
         {
             if (!b.Alive) return;
             var w = World;
+            if (b.Sunk)
+            {
+                // Wrack treibt an der Oberfläche, bis es an der Reihe ist zu explodieren
+                b.Vel = Vector2.zero;
+                b.Grounded = false;
+                b.Pos.y = w.AcidLevel - R * 0.3f;
+                return;
+            }
             var gear = w.Team(b.Team).Gear;
 
             int guard = 0;
@@ -1230,8 +1244,11 @@ namespace Clunks
                 }
                 else
                 {
-                    b.Alive = false;
+                    // nicht sofort weg: treibt in der Säure und explodiert später im Fokus
+                    b.Sunk = true;
                     b.Hp = 0f;
+                    b.Vel = Vector2.zero;
+                    b.Pos.y = w.AcidLevel - R * 0.3f;
                     EmitSplash(b.Pos);
                     if (b.Id == w.ActiveBot) EnterSettle();
                 }
@@ -1535,7 +1552,7 @@ namespace Clunks
         void Damage(BotState b, int amount)
         {
             if (amount > 0) amount = Mathf.RoundToInt(amount * Defs.Cfg.damage);
-            if (!b.Alive || amount == 0) return;
+            if (!b.Alive || b.Sunk || amount == 0) return;
             b.Hp -= amount;
             EmitDamage(b, amount);
             var w = World;

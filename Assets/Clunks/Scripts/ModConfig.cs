@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Clunks
@@ -314,5 +315,182 @@ namespace Clunks
         }
 
         public ModConfig Clone() => FromJson(ToJson(false));
+    }
+
+    /// <summary>Allgemeine Regeln – eigener JSON-Abschnitt.</summary>
+    [Serializable]
+    public class RulesMod
+    {
+        public string modName = "Standard";
+        public int figuresPerTeam = 2;
+        public int turnTime = 30;
+        public int suddenDeathRound = 6;
+        public float retreatTime = 4f;
+        public float gravity = 600f;
+        public float wind = 1f;
+        public float walkSpeed = 62f;
+        public float jump = 1f;
+        public float fallDamage = 1f;
+        public float damage = 1f;
+        public float knockback = 1f;
+        public int startHp = 100;
+    }
+
+    [Serializable]
+    public class GearList
+    {
+        public GearMod[] gears = new GearMod[0];
+    }
+
+    /// <summary>
+    /// Mods in einzelnen JSON-Abschnitten: Regeln, Karte, je eine eingebaute Waffe,
+    /// Ausrüstung und je eine eigene Waffe. Jeder Abschnitt wird für sich bearbeitet und übernommen.
+    /// </summary>
+    public static class ModSections
+    {
+        public enum Kind { Rules, Map, Weapon, Gear, Custom }
+
+        public struct Section
+        {
+            public Kind Kind;
+            public int Index;
+            public string Label;
+        }
+
+        public static List<Section> List(ModConfig c)
+        {
+            var l = new List<Section>
+            {
+                new Section { Kind = Kind.Rules, Label = "Regeln" },
+                new Section { Kind = Kind.Map, Label = "Karte" },
+                new Section { Kind = Kind.Gear, Label = "Ausrüstung" },
+            };
+            for (int i = 0; i < c.weapons.Length; i++)
+                l.Add(new Section { Kind = Kind.Weapon, Index = i, Label = "Waffe: " + c.weapons[i].name });
+            for (int i = 0; i < c.custom.Length; i++)
+                l.Add(new Section { Kind = Kind.Custom, Index = i, Label = "Eigene: " + c.custom[i].name });
+            if (c.custom.Length < 8)
+                l.Add(new Section { Kind = Kind.Custom, Index = -1, Label = "+ Neue eigene Waffe" });
+            return l;
+        }
+
+        public static bool Same(Section a, Section b) => a.Kind == b.Kind && a.Index == b.Index;
+
+        public static string Get(ModConfig c, Section s)
+        {
+            switch (s.Kind)
+            {
+                case Kind.Rules:
+                    var r = new RulesMod();
+                    JsonUtility.FromJsonOverwrite(c.ToJson(false), r);
+                    return JsonUtility.ToJson(r, true);
+                case Kind.Map: return JsonUtility.ToJson(c.map, true);
+                case Kind.Gear: return JsonUtility.ToJson(new GearList { gears = c.gears }, true);
+                case Kind.Weapon:
+                    return s.Index >= 0 && s.Index < c.weapons.Length ? JsonUtility.ToJson(c.weapons[s.Index], true) : "";
+                case Kind.Custom:
+                    if (s.Index < 0) { var b = CustomWeapon.Blank(); b.Sanitize(); return JsonUtility.ToJson(b, true); }
+                    return s.Index < c.custom.Length ? JsonUtility.ToJson(c.custom[s.Index], true) : "";
+            }
+            return "";
+        }
+
+        static void Check(string json)
+        {
+            string t = (json ?? "").Trim();
+            if (!t.StartsWith("{") || !t.EndsWith("}")) throw new Exception("JSON muss mit { beginnen und mit } enden.");
+        }
+
+        /// <summary>Wendet einen Abschnitt an und gibt das neue, geprüfte Regelwerk zurück.</summary>
+        public static ModConfig Apply(ModConfig cur, Section s, string json)
+        {
+            Check(json);
+            if (s.Kind == Kind.Custom && s.Index < 0) return AddCustom(cur, json);
+            var c = cur.Clone();
+            switch (s.Kind)
+            {
+                case Kind.Rules:
+                {
+                    var r = new RulesMod();
+                    JsonUtility.FromJsonOverwrite(c.ToJson(false), r);
+                    JsonUtility.FromJsonOverwrite(json, r);
+                    JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(r), c);
+                    break;
+                }
+                case Kind.Map:
+                {
+                    var m = JsonUtility.FromJson<MapMod>(JsonUtility.ToJson(c.map));
+                    JsonUtility.FromJsonOverwrite(json, m);
+                    c.map = m;
+                    break;
+                }
+                case Kind.Gear:
+                {
+                    var g = new GearList { gears = c.gears };
+                    JsonUtility.FromJsonOverwrite(json, g);
+                    c.gears = g.gears;
+                    break;
+                }
+                case Kind.Weapon:
+                {
+                    var old = c.weapons[s.Index];
+                    var w = JsonUtility.FromJson<WeaponMod>(JsonUtility.ToJson(old));
+                    JsonUtility.FromJsonOverwrite(json, w);
+                    w.id = old.id;   // eingebaute Waffe bleibt dieselbe
+                    c.weapons[s.Index] = w;
+                    break;
+                }
+                case Kind.Custom:
+                {
+                    var w = JsonUtility.FromJson<CustomWeapon>(json);
+                    if (w == null) throw new Exception("Keine Waffe im JSON gefunden.");
+                    c.custom[s.Index] = w;
+                    break;
+                }
+            }
+            c.Sanitize();
+            return c;
+        }
+
+        /// <summary>Setzt einen Abschnitt auf den Standard zurück.</summary>
+        public static ModConfig Reset(ModConfig cur, Section s)
+        {
+            var d = ModConfig.Default();
+            var c = cur.Clone();
+            switch (s.Kind)
+            {
+                case Kind.Rules: JsonUtility.FromJsonOverwrite(Get(d, s), c); break;
+                case Kind.Map: c.map = d.map; break;
+                case Kind.Gear: c.gears = d.gears; break;
+                case Kind.Weapon: c.weapons[s.Index] = d.weapons[s.Index]; break;
+                case Kind.Custom: break;
+            }
+            c.Sanitize();
+            return c;
+        }
+
+        /// <summary>Fügt eine eigene Waffe aus JSON hinzu (max. 8).</summary>
+        public static ModConfig AddCustom(ModConfig cur, string json)
+        {
+            Check(json);
+            var w = JsonUtility.FromJson<CustomWeapon>(json);
+            if (w == null) throw new Exception("Keine Waffe im JSON gefunden.");
+            if (cur.custom.Length >= 8) throw new Exception("Maximal 8 eigene Waffen.");
+            var c = cur.Clone();
+            var l = new List<CustomWeapon>(c.custom) { w };
+            c.custom = l.ToArray();
+            c.Sanitize();
+            return c;
+        }
+
+        public static ModConfig RemoveCustom(ModConfig cur, int idx)
+        {
+            var c = cur.Clone();
+            var l = new List<CustomWeapon>(c.custom);
+            if (idx >= 0 && idx < l.Count) l.RemoveAt(idx);
+            c.custom = l.ToArray();
+            c.Sanitize();
+            return c;
+        }
     }
 }

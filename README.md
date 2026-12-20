@@ -145,24 +145,24 @@ Alle eingebauten Waffen haben eigene Symbole. Die aktive Figur hält immer die g
 
 ## Mods per JSON (ohne Dateien)
 
-Das komplette Regelwerk ist ein JSON-Text. In der Lobby im Tab **Mod (JSON)**:
-- **Aktuelle Regeln laden** zeigt das aktive Regelwerk zum Bearbeiten.
-- **Kopieren** und **Einfügen** tauschen eine Mod über die Zwischenablage aus, etwa per Chat oder Discord.
-- **Übernehmen** (Host) prüft das JSON und schickt es automatisch an alle Mitspieler.
+Mods bestehen aus **einzelnen JSON-Abschnitten**, nicht aus einem großen JSON. In der Lobby im Tab **Mod (JSON)** steht links die Liste der Abschnitte, rechts bearbeitest du den ausgewählten:
+- **Regeln**: Name der Mod, Schwerkraft, Laufgeschwindigkeit, Sprungkraft, Fallschaden, Schaden, Rückstoß, Wind, Rückzugszeit, Leben, Zugzeit, Figuren und Sudden Death.
+- **Karte**: Größe, Stil, Hügeligkeit, Grundhöhe sowie die Anzahl der Höhlen, Wracks, Träger und Türme. Dazu Säure-Start und -Anstieg.
+- **Ausrüstung**: welche Ausrüstungen erlaubt sind.
+- **Waffe: …**: ein Abschnitt je eingebauter Waffe mit `ammo`, `damage`, `radius`, `speed` und `fuse`. Was die Werte je Waffe bedeuten, steht in `ModConfig.cs`.
+- **Eigene: …**: ein Abschnitt je eigener Waffe, also das, was die Werkstatt erzeugt, inklusive Pixel-Icon.
+- **+ Neue eigene Waffe**: eine Vorlage. Bearbeiten oder eine fremde Waffe einfügen und „Übernehmen“ fügt sie hinzu (maximal 8).
 
-Was man ändern kann:
-- **Global**: Schwerkraft, Laufgeschwindigkeit, Sprungkraft, Fallschaden, Schaden, Rückstoß, Wind, Rückzugszeit, Leben, Zugzeit, Figuren und Sudden Death.
-- **map**: Größe, Stil, Hügeligkeit, Grundhöhe sowie die Anzahl der Höhlen, Wracks, Träger und Türme. Dazu Säure-Start und -Anstieg.
-- **weapons**: pro Waffe `ammo`, `damage`, `radius`, `speed` und `fuse`. Was die Werte je Waffe bedeuten, steht in `ModConfig.cs`.
-- **gears**: welche Ausrüstungen erlaubt sind.
-- **custom**: eigene Waffen, also das, was die Werkstatt erzeugt, inklusive Pixel-Icon. Was die Zeichen bedeuten, steht in `ModConfig.cs`.
+Knöpfe:
+- **Kopieren** und **Einfügen** tauschen einen Abschnitt über die Zwischenablage aus, etwa per Chat oder Discord.
+- **Übernehmen** (Host) prüft den Abschnitt und schickt ihn an alle Mitspieler.
+- **Abschnitt zurücksetzen** stellt Standardwerte her. Bei eigenen Waffen gibt es stattdessen **Waffe löschen** und **Als neue Waffe** (Kopie anlegen).
 
-Beispiel „Mondschrott“:
+Beispiel für den Abschnitt **Regeln** („Mondschrott“):
 ```json
-{ "modName": "Mondschrott", "gravity": 250, "jump": 1.4,
-  "map": { "size": "Riesig", "style": "Inseln", "hills": 1.8 } }
+{ "modName": "Mondschrott", "gravity": 250, "jump": 1.4 }
 ```
-Werte, die fehlen, bleiben auf Standard. Zu große Werte werden automatisch begrenzt. Änderst du eine einzelne Waffe, gib alle ihre Felder an. Am einfachsten lädst du dazu erst die aktuellen Regeln und bearbeitest sie.
+Werte, die in einem Abschnitt fehlen, bleiben unverändert. Zu große Werte werden automatisch begrenzt.
 
 ## Browser-Version (WebGL)
 
