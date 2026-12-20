@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes">
+    <meta name="theme-color" content="#2b2b2b">
+    <title>{{{ PRODUCT_NAME }}}</title>
+    <style>
+      html, body {
+        margin: 0; padding: 0; width: 100%; height: 100%;
+        overflow: hidden; background: #2b2b2b; color: #ddd;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      #unity-canvas {
+        position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+        display: block; background: #2b2b2b; outline: none;
+      }
+      #loading {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 18px; background: #2b2b2b;
+        transition: opacity .4s;
+      }
+      #loading h1 { margin: 0; font-size: 42px; letter-spacing: 2px; color: #f0a030; }
+      #bar { width: min(420px, 70vw); height: 10px; border-radius: 5px; background: #444; overflow: hidden; }
+      #fill { width: 0; height: 100%; background: #f0a030; transition: width .2s; }
+      #msg { font-size: 14px; color: #aaa; min-height: 1em; text-align: center; padding: 0 20px; }
+      #fs {
+        position: fixed; right: 10px; bottom: 10px; z-index: 5; display: none;
+        background: rgba(0,0,0,.45); color: #ddd; border: 1px solid #555; border-radius: 6px;
+        font-size: 13px; padding: 6px 10px; cursor: pointer;
+      }
+      #fs:hover { background: rgba(0,0,0,.7); }
+    </style>
+  </head>
+  <body>
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="loading">
+      <h1>{{{ PRODUCT_NAME }}}</h1>
+      <div id="bar"><div id="fill"></div></div>
+      <div id="msg">Lädt …</div>
+    </div>
+    <button id="fs" title="Vollbild">⛶ Vollbild</button>
+    <script>
+      var canvas = document.getElementById("unity-canvas");
+      var loading = document.getElementById("loading");
+      var fill = document.getElementById("fill");
+      var msg = document.getElementById("msg");
+      var fsBtn = document.getElementById("fs");
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_THREADS
+        workerUrl: buildUrl + "/{{{ WORKER_FILENAME }}}",
+#endif
+#if USE_WASM
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+#endif
+#if MEMORY_FILENAME
+        memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+#endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+        showBanner: function (text, type) {
+          if (type === "error") { msg.textContent = text; msg.style.color = "#ff7766"; }
+          else console.log(text);
+        }
+      };
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (p) {
+          fill.style.width = Math.round(p * 100) + "%";
+        }).then(function (instance) {
+          loading.style.opacity = "0";
+          setTimeout(function () { loading.style.display = "none"; }, 450);
+          if (document.fullscreenEnabled) {
+            fsBtn.style.display = "block";
+            fsBtn.onclick = function () { instance.SetFullscreen(1); };
+          }
+          canvas.focus();
+        }).catch(function (e) {
+          msg.textContent = "Fehler beim Laden: " + e;
+          msg.style.color = "#ff7766";
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>

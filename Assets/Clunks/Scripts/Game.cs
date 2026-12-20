@@ -44,6 +44,13 @@ namespace Clunks
 
         // Match-UI
         int lastActive = -2, lastTurn = -1;
+
+        // Ton
+        readonly HashSet<int> seenProj = new HashSet<int>();
+        readonly List<int> projTmp = new List<int>();
+        bool audioPrevGrounded = true;
+        int audioPrevBot = -1, lastTickSec = -1;
+        Phase audioPrevPhase = Phase.Turn;
         string banner = "";
         Color bannerCol = Color.white;
         float bannerUntil;
@@ -141,6 +148,7 @@ namespace Clunks
             rig = new CameraRig();
             fx = new Fx { Rig = rig };
             backdrop = new Backdrop(rig.Cam);
+            Sfx.Create(gameObject, rig.Cam);
 
             disc.ServerInfo = () =>
                 MsgIO.Clean(playerName) + "|" + Defs.GamePort + "|" + (server != null ? server.Players.Count : 1) + "|" + (server != null && server.InMatch ? "1" : "0");
@@ -149,6 +157,18 @@ namespace Clunks
             bFire = new HudBtn(); bJump = new HudBtn(); bMenu = new HudBtn(); bWeapons = new HudBtn();
             bWeap = new HudBtn[Defs.Weapons.Length];
             for (int i = 0; i < bWeap.Length; i++) bWeap[i] = new HudBtn();
+
+            // Einladungslink im Browser: …/?join=CODE
+            if (WebBridge.IsWeb)
+            {
+                string j = WebBridge.QueryParam("join");
+                if (!string.IsNullOrWhiteSpace(j))
+                {
+                    joinCode = j.Trim().ToUpperInvariant();
+                    if (PlayerPrefs.HasKey("sb_name")) JoinOnline(joinCode);
+                    else status = "Einladung zu Code " + joinCode + ": Namen eingeben und auf „Beitreten“ klicken.";
+                }
+            }
         }
 
         void OnApplicationQuit()
@@ -190,8 +210,10 @@ namespace Clunks
             if (InputBridge.Down(K.Escape) && ui == UiState.Match)
             {
                 if (weaponMenu) weaponMenu = false;
+                else if (audioPanel) audioPanel = false;
                 else paused = !paused;
             }
+            else if (InputBridge.Down(K.Escape) && ui == UiState.Menu && audioPanel) audioPanel = false;
         }
 
         void LateUpdate()
@@ -381,6 +403,53 @@ namespace Clunks
             }
         }
 
+        /// <summary>Geräusche, die sich aus dem Zustand ergeben (Abschüsse, Sprünge, Dauergeräusche, Countdown).</summary>
+        void UpdateAudio(WorldState w)
+        {
+            // neue Geschosse = Abschuss (Splitter nicht, sonst wird es zu laut)
+            projTmp.Clear();
+            foreach (var p in w.Projs)
+            {
+                projTmp.Add(p.Id);
+                if (!seenProj.Contains(p.Id) && !p.Frag)
+                {
+                    bool mine = p.Kind == WeaponId.Mine;
+                    Sfx.Play(mine ? Snd.Build : Snd.Launch, Defs.ToWorld(p.Pos), mine ? 0.35f : 0.7f, mine ? 1.8f : 1f);
+                }
+            }
+            seenProj.Clear();
+            foreach (int id in projTmp) seenProj.Add(id);
+
+            // Sprung der aktiven Figur
+            var a = w.Active;
+            if (a != null && a.Alive)
+            {
+                if (a.Id == audioPrevBot && audioPrevGrounded && !a.Grounded && a.Vel.y > Defs.JumpVY * 0.5f)
+                    Sfx.Play(Snd.Jump, Defs.ToWorld(a.Pos), 0.5f);
+                audioPrevGrounded = a.Grounded;
+                audioPrevBot = a.Id;
+            }
+
+            // Dauergeräusche
+            Vector2? at = a != null ? (Vector2?)Defs.ToWorld(a.Pos) : null;
+            Sfx.SetLoops(w.JetActive, w.TorchTime > 0f && w.Phase == Phase.Turn, w.AcidRising, at);
+
+            // Countdown in den letzten 5 Sekunden des eigenen Zugs
+            if (w.Phase == Phase.Turn && IsMyTurn() && !w.HasFired && w.Timer <= 5f && w.Timer > 0f)
+            {
+                int sec = Mathf.CeilToInt(w.Timer);
+                if (sec != lastTickSec) { lastTickSec = sec; Sfx.Play(Snd.Tick, null, 0.5f); }
+            }
+            else lastTickSec = -1;
+
+            if (w.Phase == Phase.GameOver && audioPrevPhase != Phase.GameOver)
+            {
+                Sfx.StopLoops();
+                Sfx.Play(Snd.Win, null, 0.8f);
+            }
+            audioPrevPhase = w.Phase;
+        }
+
         void HandleEvent(MsgType t, BinaryReader r)
         {
             switch (t)
@@ -398,6 +467,10 @@ namespace Clunks
                     }
                     Vector2 ep = new Vector2(cx, cy) / Defs.PPU;
                     fx.Explosion(ep, rad / Defs.PPU, style);
+                    if (style == 4) Sfx.Play(Snd.Crackle, ep, 0.45f);
+                    else if (style == 1) Sfx.Play(Snd.ExplSmall, ep, 0.85f);
+                    else if (style == 3) Sfx.Play(Snd.ExplBig, ep, 1f);
+                    else Sfx.Play(Snd.ExplBig, ep, 0.85f, 1.12f);
                     if (style != 4 && style != 1) { focusPos = ep; focusUntil = Time.time + 2.2f; }
                     else if (style == 1 && Time.time > focusUntil) { focusPos = ep; focusUntil = Time.time + 1.2f; }
                     break;
@@ -417,6 +490,7 @@ namespace Clunks
                     fx.Sparks(bp - bd, 6, 5f);
                     fx.Sparks(bp + bd, 6, 5f);
                     fx.Smoke(bp, 1.2f);
+                    Sfx.Play(Snd.Build, bp, 0.8f);
                     if (rig != null) rig.Shake(0.12f);
                     break;
                 }
@@ -426,6 +500,7 @@ namespace Clunks
                     var pts = new List<Vector2>();
                     for (int i = 0; i < n; i++) pts.Add(r.ReadV2() / Defs.PPU);
                     fx.Zap(pts);
+                    if (pts.Count > 0) Sfx.Play(Snd.Zap, pts[pts.Count - 1], 0.8f);
                     if (pts.Count > 1) { focusPos = pts[pts.Count - 1]; focusUntil = Time.time + 1.6f; }
                     break;
                 }
@@ -442,12 +517,14 @@ namespace Clunks
                         Col = amt > 0 ? new Color(1f, 0.35f, 0.3f) : new Color(0.4f, 1f, 0.45f),
                         T = 0f
                     });
+                    Sfx.Play(amt > 0 ? Snd.Hit : Snd.Heal, Defs.ToWorld(pos), amt > 0 ? 0.7f : 0.5f);
                     break;
                 }
                 case MsgType.EvSplash:
                 {
                     var p = r.ReadV2();
                     fx.Splash(p / Defs.PPU);
+                    Sfx.Play(Snd.Splash, p / Defs.PPU, 0.7f);
                     if (World != null && World.AcidRising)
                     {
                         drownPos = p / Defs.PPU;
@@ -460,6 +537,7 @@ namespace Clunks
                     var a = r.ReadV2();
                     var b = r.ReadV2();
                     fx.Tracer(a / Defs.PPU, b / Defs.PPU);
+                    Sfx.Play(Snd.Shot, a / Defs.PPU, 0.55f);
                     break;
                 }
                 case MsgType.EvWhack:
@@ -467,6 +545,7 @@ namespace Clunks
                     var p = r.ReadV2();
                     sbyte f = r.ReadSByte();
                     fx.Whack(p / Defs.PPU, f);
+                    Sfx.Play(Snd.Clang, p / Defs.PPU, 0.8f);
                     break;
                 }
             }
@@ -517,6 +596,8 @@ namespace Clunks
             if (Terrain != null) { Terrain.DestroyVisual(); Terrain = null; }
             World = null;
             floats.Clear();
+            Sfx.StopLoops();
+            seenProj.Clear();
             fx.Clear();
             if (ui == UiState.Match) ui = UiState.Lobby;
         }
@@ -668,6 +749,7 @@ namespace Clunks
         void UpdateMatch(float dt)
         {
             var w = World;
+            UpdateAudio(w);
 
             if (w.ActiveBot != lastActive || w.TurnNumber != lastTurn)
             {
@@ -681,6 +763,7 @@ namespace Clunks
                     // Hot-Seat: immer mit Spielername, damit klar ist, wer ans Gerät muss
                     bool hotseatOrMine = IsMine(t0);
                     banner = hotseatOrMine ? "Du bist dran, " + t0.Name + "!" : t0.Name + " ist dran";
+                    Sfx.Play(Snd.Chime, null, hotseatOrMine ? 0.6f : 0.35f);
                     bannerCol = t0.Color;
                     bannerUntil = Time.time + 2.4f;
                 }

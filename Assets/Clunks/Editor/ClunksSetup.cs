@@ -54,6 +54,7 @@ namespace Clunks.EditorTools
             // Browser-Build: funktioniert auch auf einfachen Webservern ohne spezielle Header
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
             PlayerSettings.WebGL.decompressionFallback = true;
+            PlayerSettings.WebGL.template = "PROJECT:Clunks";   // Vollbild, dunkelgrauer Hintergrund
 
             AssetDatabase.SaveAssets();
             EditorSceneManager.OpenScene(ScenePath);

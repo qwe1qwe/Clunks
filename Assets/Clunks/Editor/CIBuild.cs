@@ -53,6 +53,7 @@ namespace Clunks.EditorTools
                 {
                     PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
                     PlayerSettings.WebGL.decompressionFallback = true;
+                    PlayerSettings.WebGL.template = "PROJECT:Clunks";   // Vollbild, dunkelgrauer Hintergrund
                 }
                 PlayerSettings.SplashScreen.showUnityLogo = false;
 

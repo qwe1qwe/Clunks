@@ -172,6 +172,12 @@ Werte, die fehlen, bleiben auf Standard. Zu große Werte werden automatisch begr
 
 Im Browser gibt es **Online per Code** (Relay über WebSockets) und **Hot-Seat**. Browser-Spieler und PC-Spieler können gemeinsam in einer Online-Partie spielen.
 
+Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffnet die Spielseite mit `?join=CODE`, Mitspieler treten damit direkt bei. Die Seite nutzt die eigene Vorlage `Assets/WebGLTemplates/Clunks` (Vollbild, dunkelgrauer Hintergrund, Vollbild-Knopf).
+
+## Ton
+
+Musik und Effekte werden beim Start prozedural erzeugt, es gibt keine Audiodateien. Unter **Audio** im Hauptmenü und im Pausenmenü (Esc) lassen sich Musik und Effekte getrennt an- und ausschalten und in 10-%-Schritten regeln. Die Einstellungen bleiben gespeichert.
+
 ## Online-Spiel einrichten (einmalig, kostenlos)
 
 Online läuft über **Unity Relay**. Der Host baut eine Verbindung zu Unitys Relay-Server auf, die Mitspieler treten per Code bei. Du brauchst keinen eigenen Server und keine Portfreigabe.

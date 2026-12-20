@@ -90,11 +90,52 @@ namespace Clunks
             EnsureStyles();
             switch (ui)
             {
-                case UiState.Menu: DrawMenu(); break;
+                case UiState.Menu: if (audioPanel) DrawAudio(); else DrawMenu(); break;
                 case UiState.Browse: DrawBrowse(); break;
                 case UiState.Connecting: DrawConnecting(); break;
                 case UiState.Lobby: DrawLobby(); break;
                 case UiState.Match: DrawMatch(); break;
+            }
+        }
+
+        // ---------------- Audio-Einstellungen ----------------
+
+        bool audioPanel;
+
+        void DrawAudio()
+        {
+            BeginPanel(600, 380);
+            GUILayout.Label("Audio", sBig, GUILayout.Height(S(50)));
+            AudioRow("Musik", ref Sfx.MusicOn, ref Sfx.MusicVol, false);
+            GUILayout.Space(S(8));
+            AudioRow("Effekte", ref Sfx.SfxOn, ref Sfx.SfxVol, true);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Zurück", sButton)) audioPanel = false;
+            EndPanel();
+        }
+
+        void AudioRow(string label, ref bool on, ref float vol, bool preview)
+        {
+            GUILayout.Label(label, sLabel);
+            GUILayout.BeginHorizontal();
+            bool changed = false;
+            if (GUILayout.Button(on ? "AN" : "AUS", sButton, GUILayout.Width(S(120)))) { on = !on; changed = true; }
+            GUILayout.Space(S(16));
+            if (GUILayout.Button("-", sButton, GUILayout.Width(S(56)))) { vol = Mathf.Max(0f, Mathf.Round(vol * 10f - 1f) / 10f); changed = true; }
+            var bar = GUILayoutUtility.GetRect(S(200), S(40), GUILayout.Width(S(200)), GUILayout.Height(S(40)));
+            var old = GUI.color;
+            GUI.color = new Color(0.25f, 0.22f, 0.2f);
+            GUI.DrawTexture(new Rect(bar.x, bar.y + bar.height * 0.3f, bar.width, bar.height * 0.4f), texWhite);
+            GUI.color = on ? new Color(0.95f, 0.65f, 0.2f) : new Color(0.5f, 0.5f, 0.5f);
+            GUI.DrawTexture(new Rect(bar.x, bar.y + bar.height * 0.3f, bar.width * vol, bar.height * 0.4f), texWhite);
+            GUI.color = old;
+            GUILayout.Label(Mathf.RoundToInt(vol * 100f) + " %", sCenter, GUILayout.Width(S(90)));
+            if (GUILayout.Button("+", sButton, GUILayout.Width(S(56)))) { vol = Mathf.Min(1f, Mathf.Round(vol * 10f + 1f) / 10f); changed = true; }
+            GUILayout.EndHorizontal();
+            if (changed)
+            {
+                Sfx.SaveSettings();
+                if (preview) Sfx.Play(Snd.Hit, null, 0.8f);
             }
         }
 
@@ -176,6 +217,7 @@ namespace Clunks
                 touchUi = !touchUi;
                 PlayerPrefs.SetInt("sb_touch", touchUi ? 1 : 0);
             }
+            if (GUILayout.Button("Audio", sButton)) audioPanel = true;
 #if !UNITY_WEBGL || UNITY_EDITOR
             if (GUILayout.Button("Beenden", sButton)) Application.Quit();
 #endif
@@ -230,6 +272,8 @@ namespace Clunks
             GUI.color = old;
         }
 
+        string copyNote = "";
+        float copyNoteUntil;
         int lobbyTab;          // 0 Teams, 1 Regeln, 2 Waffen & Ausrüstung, 3 Mod-JSON
         string jsonText = "";
         string jsonStatus = "";
@@ -243,9 +287,21 @@ namespace Clunks
             if (IsHost && !string.IsNullOrEmpty(hostCode))
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Online-Code: " + hostCode + "   – Mitspieler geben ihn unter „Online“ ein.", sLabel);
-                if (GUILayout.Button("Kopieren", sButton, GUILayout.Width(S(130)))) GUIUtility.systemCopyBuffer = hostCode;
+                GUILayout.Label("Online-Code: " + hostCode, sLabel);
+                if (GUILayout.Button("Code kopieren", sButton, GUILayout.Width(S(170))))
+                {
+                    WebBridge.Copy(hostCode);
+                    copyNote = "Code kopiert."; copyNoteUntil = Time.unscaledTime + 3f;
+                }
+                if (WebBridge.IsWeb && GUILayout.Button("Link kopieren", sButton, GUILayout.Width(S(170))))
+                {
+                    WebBridge.Copy(WebBridge.JoinLink(hostCode));
+                    copyNote = "Einladungslink kopiert – Mitspieler öffnen ihn einfach im Browser.";
+                    copyNoteUntil = Time.unscaledTime + 4f;
+                }
                 GUILayout.EndHorizontal();
+                GUILayout.Label(Time.unscaledTime < copyNoteUntil ? copyNote
+                    : (WebBridge.IsWeb ? "Code unter „Online“ eingeben oder den Link weitergeben." : "Mitspieler geben den Code unter „Online“ ein."), sTiny);
             }
             else if (IsHost && net.Offline)
                 GUILayout.Label("Hot-Seat: alle Teams spielen abwechselnd an diesem Gerät.", sTiny);
@@ -1018,12 +1074,14 @@ namespace Clunks
                 if (GUILayout.Button("Spiel verlassen", sButton)) Leave();
                 EndPanel();
             }
+            else if (paused && audioPanel) DrawAudio();
             else if (paused)
             {
-                BeginPanel(480, 330);
+                BeginPanel(480, 390);
                 GUILayout.Label("Menü", sBig, GUILayout.Height(S(50)));
                 GUILayout.Label("Das Spiel läuft für alle anderen weiter.", sSmall);
                 if (GUILayout.Button("Weiter", sButton)) paused = false;
+                if (GUILayout.Button("Audio", sButton)) audioPanel = true;
                 if (GUILayout.Button("Touch-Steuerung: " + (touchUi ? "AN" : "AUS"), sButton))
                 {
                     touchUi = !touchUi;
