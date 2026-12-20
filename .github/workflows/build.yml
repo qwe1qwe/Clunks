@@ -311,6 +311,7 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     env:
+      DOCKER_BUILD_RECORD_UPLOAD: false
       V: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -357,8 +358,14 @@ jobs:
       GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
       GPG_PASS: ${{ secrets.GPG_PASSPHRASE }}
     steps:
+      # Nur die Spiel-Dateien laden (nicht den Docker-Build-Bericht)
       - uses: actions/download-artifact@v4
         with:
+          pattern: build-*
+          path: all
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
           path: all
       - name: Dateien sammeln und Prüfsummen
         run: |
