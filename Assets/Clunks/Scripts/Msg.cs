@@ -33,6 +33,7 @@ namespace Clunks
         EvWhack = 57,
         EvBuild = 58,
         EvZap = 59,
+        EvGust = 60,
     }
 
     /// <summary>Einfache Binär-Serialisierung: 1 Byte Typ + Nutzdaten.</summary>

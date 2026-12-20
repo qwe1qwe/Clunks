@@ -10,6 +10,7 @@ namespace Clunks
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void ClunksCopyText(string text);
+        [DllImport("__Internal")] static extern void ClunksClearQuery();
 #endif
 
         public static void Copy(string text)
@@ -17,6 +18,14 @@ namespace Clunks
             GUIUtility.systemCopyBuffer = text ?? "";
 #if UNITY_WEBGL && !UNITY_EDITOR
             try { ClunksCopyText(text ?? ""); } catch { }
+#endif
+        }
+
+        /// <summary>Entfernt Parameter wie ?join=CODE aus der Adresszeile, ohne die Seite neu zu laden.</summary>
+        public static void ClearQuery()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            try { ClunksClearQuery(); } catch { }
 #endif
         }
 

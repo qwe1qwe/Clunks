@@ -38,6 +38,7 @@ namespace Clunks
         string localIps = "";
         string joinCode = "";        // Online: Code zum Beitreten
         string hostCode = "";        // Online: eigener Code als Host
+        string inviteCode;           // Einladungslink geöffnet, Name fehlt noch (Dialog)
         bool netBusy;
         bool touchUi;
         bool paused;
@@ -164,9 +165,11 @@ namespace Clunks
                 string j = WebBridge.QueryParam("join");
                 if (!string.IsNullOrWhiteSpace(j))
                 {
-                    joinCode = j.Trim().ToUpperInvariant();
-                    if (PlayerPrefs.HasKey("sb_name")) JoinOnline(joinCode);
-                    else status = "Einladung zu Code " + joinCode + ": Namen eingeben und auf „Beitreten“ klicken.";
+                    // Code sofort aus der Adresszeile nehmen (Streamer!) und nirgends anzeigen
+                    WebBridge.ClearQuery();
+                    string code = j.Trim().ToUpperInvariant();
+                    if (PlayerPrefs.HasKey("sb_name")) JoinOnline(code);
+                    else inviteCode = code;   // erst Namen abfragen (Einladungs-Dialog)
                 }
             }
         }
@@ -288,7 +291,7 @@ namespace Clunks
             if (net.Busy || netBusy) { status = "Bitte kurz warten …"; return; }
             netBusy = true;
             disc.Stop();
-            connectTarget = "Code " + code.Trim().ToUpperInvariant();
+            connectTarget = "Online-Partie";   // Code nicht anzeigen (Streamer)
             ui = UiState.Connecting;
             try
             {
@@ -432,7 +435,7 @@ namespace Clunks
 
             // Dauergeräusche
             Vector2? at = a != null ? (Vector2?)Defs.ToWorld(a.Pos) : null;
-            Sfx.SetLoops(w.JetActive, w.TorchTime > 0f && w.Phase == Phase.Turn, w.AcidRising, at);
+            Sfx.SetLoops(w.JetActive || w.ReelActive, w.TorchTime > 0f && w.Phase == Phase.Turn, w.AcidRising, at);
 
             // Countdown in den letzten 5 Sekunden des eigenen Zugs
             if (w.Phase == Phase.Turn && IsMyTurn() && !w.HasFired && w.Timer <= 5f && w.Timer > 0f)
@@ -520,6 +523,16 @@ namespace Clunks
                     Sfx.Play(amt > 0 ? Snd.Hit : Snd.Heal, Defs.ToWorld(pos), amt > 0 ? 0.7f : 0.5f);
                     break;
                 }
+                case MsgType.EvGust:
+                {
+                    var o = r.ReadV2();
+                    sbyte gx = r.ReadSByte(), gy = r.ReadSByte();
+                    short rg = r.ReadInt16();
+                    Vector2 gd = new Vector2(gx, gy) / 100f;
+                    fx.Gust(o / Defs.PPU, gd, rg / Defs.PPU);
+                    Sfx.Play(Snd.Gust, o / Defs.PPU, 0.8f);
+                    break;
+                }
                 case MsgType.EvSplash:
                 {
                     var p = r.ReadV2();
@@ -565,6 +578,8 @@ namespace Clunks
                     else t.Build(c.x, c.y, -c.z - 1);
                 }
             }
+            Themes.Set(ws.MapTheme);
+            backdrop.ApplyTheme(Themes.Current);
             Terrain = t;
             Terrain.BuildVisual();
             view = new WorldView(ws, t, fx);
@@ -777,7 +792,7 @@ namespace Clunks
 
             if (w.AcidRising && !lastAcidRising)
             {
-                banner = "Die Säure steigt!";
+                banner = Themes.Current.LiquidThe + " steigt!";
                 bannerCol = new Color(0.6f, 1f, 0.3f);
                 bannerUntil = Time.time + 2.5f;
                 if (rig != null) rig.Shake(0.2f);
@@ -813,17 +828,17 @@ namespace Clunks
 
             if (act)
             {
-                bool targetMode = (w.Weapon == WeaponId.ScrapRain) && w.Phase == Phase.Turn && !w.HasFired;
+                bool targetMode = (w.Weapon == WeaponId.ScrapRain || w.Weapon == WeaponId.Teleport) && w.Phase == Phase.Turn && !w.HasFired;
                 if (!targetMode && (InputBridge.Held(K.Left) || bLeft.Held)) move -= 1;
                 if (!targetMode && (InputBridge.Held(K.Right) || bRight.Held)) move += 1;
                 bool building = w.Weapon == WeaponId.Girder && w.Phase == Phase.Turn && !w.HasFired;
-                bool craning = w.Weapon == WeaponId.ScrapRain && w.Phase == Phase.Turn && !w.HasFired;
+                bool craning = (w.Weapon == WeaponId.ScrapRain || w.Weapon == WeaponId.Teleport) && w.Phase == Phase.Turn && !w.HasFired;
                 if (craning)
                 {
                     // Kran: WASD/Pfeile/Touch-Tasten verschieben das Ziel, Leertaste wechselt die Richtung
                     if (!localHasTarget && a != null)
                     {
-                        localTarget = view.BotRenderPos(w.ActiveBot) + new Vector2(a.Facing * 200f, 0f);
+                        localTarget = view.BotRenderPos(w.ActiveBot) + new Vector2(a.Facing * (w.Weapon == WeaponId.Teleport ? 120f : 200f), w.Weapon == WeaponId.Teleport ? 40f : 0f);
                         localHasTarget = true;
                     }
                     Vector2 d = Vector2.zero;
@@ -840,7 +855,7 @@ namespace Clunks
                     localTarget = new Vector2(Mathf.Clamp(localTarget.x, 20f, Defs.MapW - 20f), Mathf.Clamp(localTarget.y, 0f, Defs.MapH));
                     targetChanged = true;
                     foreach (var tp in taps) localTarget = rig.ScreenToWorld(tp) * Defs.PPU;
-                    if (InputBridge.Down(K.Jump) || bJump.Pressed) rotate = 1;
+                    if (w.Weapon == WeaponId.ScrapRain && (InputBridge.Down(K.Jump) || bJump.Pressed)) rotate = 1;
                 }
                 else if (building)
                 {
@@ -956,6 +971,14 @@ namespace Clunks
                 view.SetCraneMarker(IsMyTurn() ? localHasTarget : w.HasTarget, cp, w.RainDir);
             }
             else view.SetCraneMarker(false, Vector2.zero, 1);
+            bool tpShow = a != null && a.Alive && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.Teleport;
+            if (tpShow && (IsMyTurn() ? localHasTarget : w.HasTarget))
+            {
+                Vector2 tp = IsMyTurn() ? localTarget : w.Target;
+                tp = new Vector2(Mathf.Round(tp.x), Mathf.Round(tp.y));
+                view.SetTeleportGhost(true, tp, Defs.TeleportFits(Terrain, w.AcidLevel, tp));
+            }
+            else view.SetTeleportGhost(false, Vector2.zero, false);
             bool show = a != null && a.Alive && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.Girder;
             if (!show) { view.SetGhost(false, Vector2.zero, 0, false); if (!IsMyTurn()) localHasTarget = false; return; }
             Vector2 pos;
@@ -1108,7 +1131,7 @@ namespace Clunks
                 rig.AutoMin = 18f;
                 return;
             }
-            if (IsMyTurn() && localHasTarget && w.Phase == Phase.Turn && !w.HasFired && w.Weapon == WeaponId.ScrapRain)
+            if (IsMyTurn() && localHasTarget && w.Phase == Phase.Turn && !w.HasFired && (w.Weapon == WeaponId.ScrapRain || w.Weapon == WeaponId.Teleport))
             {
                 rig.Follow(Defs.ToWorld(localTarget));
                 rig.AutoMin = 16f;

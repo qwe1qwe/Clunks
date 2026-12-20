@@ -29,6 +29,7 @@ namespace Clunks
         public bool Alive = true, Grounded;
         public bool FloatUsed;       // Schwimmbojen schon verbraucht (nur Server)
         public bool Sunk;            // in die Säure gefallen – treibt, bis sie explodiert
+        public bool ChuteOpen;       // Fallschirm offen (nur Server)
         public sbyte Facing = 1;
         public float Aim = 20f;      // Grad, relativ zur Blickrichtung
     }
@@ -61,6 +62,7 @@ namespace Clunks
         public int SuddenDeathTurn = Defs.DefaultSuddenDeath; // in Runden
         public ModConfig Cfg = ModConfig.Default();
         public byte MapStyle = 1;
+        public byte MapTheme;            // Index in Themes.All
         public bool[] WeaponEnabled = new bool[Defs.BuiltinCount];
 
         public Phase Phase = Phase.Settle;
@@ -80,6 +82,9 @@ namespace Clunks
         public bool JetActive;
         public float JetFuel;
         public float TorchTime;
+        public bool Drilling;            // Brenner-Mechanik läuft als Bohrer (senkrecht nach unten)
+        public bool ReelActive;          // Seilwinde zieht gerade
+        public Vector2 ReelAnchor;       // Haken-Position (Terrain-Pixel)
         public sbyte RainDir = 1;        // Kran: 1 = von links, -1 = von rechts
         public int Round;                // aktuelle Runde (jedes Team einmal dran = 1 Runde)
         public bool AcidRising;          // Säure steigt gerade (Animation für alle)
@@ -141,6 +146,7 @@ namespace Clunks
             w.Write(TurnTime);
             w.Write((short)SuddenDeathTurn);
             w.Write(MapStyle);
+            w.Write(MapTheme);
             for (int i = 0; i < WeaponEnabled.Length; i++) w.Write(WeaponEnabled[i]);
             w.Write((byte)Teams.Count);
             foreach (var t in Teams)
@@ -180,6 +186,7 @@ namespace Clunks
             ws.TurnTime = r.ReadSingle();
             ws.SuddenDeathTurn = r.ReadInt16();
             ws.MapStyle = r.ReadByte();
+            ws.MapTheme = r.ReadByte();
             for (int i = 0; i < ws.WeaponEnabled.Length; i++) ws.WeaponEnabled[i] = r.ReadBoolean();
             int tc = r.ReadByte();
             for (int i = 0; i < tc; i++)
@@ -241,6 +248,9 @@ namespace Clunks
             w.Write(AcidRising);
             w.Write((short)AcidTarget);
             w.Write((short)DeathFocus);
+            w.Write(Drilling);
+            w.Write(ReelActive);
+            w.WriteV2(ReelAnchor);
 
             foreach (var t in Teams)
             {
@@ -299,6 +309,9 @@ namespace Clunks
             AcidRising = r.ReadBoolean();
             AcidTarget = r.ReadInt16();
             DeathFocus = r.ReadInt16();
+            Drilling = r.ReadBoolean();
+            ReelActive = r.ReadBoolean();
+            ReelAnchor = r.ReadV2();
 
             foreach (var t in Teams)
             {

@@ -166,13 +166,15 @@ namespace Clunks
 
         public void Splash(Vector2 p)
         {
+            var th = Themes.Current;
+            Color mid = th.LiqMid, deep = th.LiqDeep, surf = th.LiqSurf;
             for (int i = 0; i < 18; i++)
             {
                 var v = new Vector2(Random.Range(-3f, 3f), Random.Range(4f, 11f));
                 Spawn(ProcTex.SoftCircle, p, v, Random.Range(0.5f, 1f), Random.Range(0.25f, 0.5f), 0.1f,
-                    new Color(0.6f, 1f, 0.3f, 0.95f), new Color(0.3f, 0.8f, 0.2f, 0f), 22f, 0.1f, 45);
+                    new Color(mid.r, mid.g, mid.b, 0.95f), new Color(deep.r, deep.g, deep.b, 0f), 22f, 0.1f, 45);
             }
-            Spawn(ProcTex.Ring, p, Vector2.zero, 0.5f, 0.5f, 3f, new Color(0.7f, 1f, 0.4f, 0.8f), new Color(0.7f, 1f, 0.4f, 0f), 0f, 0f, 45, 0f, 0f, new Vector2(1f, 0.35f));
+            Spawn(ProcTex.Ring, p, Vector2.zero, 0.5f, 0.5f, 3f, new Color(surf.r, surf.g, surf.b, 0.8f), new Color(surf.r, surf.g, surf.b, 0f), 0f, 0f, 45, 0f, 0f, new Vector2(1f, 0.35f));
             if (Rig != null) Rig.Shake(0.15f);
         }
 
@@ -233,8 +235,31 @@ namespace Clunks
 
         public void Bubble(Vector2 p)
         {
+            Color c = Themes.Current.LiqSurf;
             Spawn(ProcTex.Ring, p, new Vector2(Random.Range(-0.1f, 0.1f), 0.35f), Random.Range(0.5f, 0.9f), 0.15f, 0.4f,
-                new Color(0.75f, 1f, 0.5f, 0.85f), new Color(0.75f, 1f, 0.5f, 0f), 0f, 0f, 41);
+                new Color(c.r, c.g, c.b, 0.85f), new Color(c.r, c.g, c.b, 0f), 0f, 0f, 41);
+        }
+
+        /// <summary>Druckluftstoß: Luftschlieren und Staub im Kegel.</summary>
+        public void Gust(Vector2 origin, Vector2 dir, float range)
+        {
+            if (dir.sqrMagnitude < 0.01f) dir = Vector2.right;
+            dir.Normalize();
+            float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+            for (int i = 0; i < 22; i++)
+            {
+                float spread = Random.Range(-28f, 28f) * Mathf.Deg2Rad;
+                Vector2 d = new Vector2(dir.x * Mathf.Cos(spread) - dir.y * Mathf.Sin(spread), dir.x * Mathf.Sin(spread) + dir.y * Mathf.Cos(spread));
+                float sp = range * Random.Range(1.4f, 2.4f);
+                Spawn(ProcTex.White, origin + d * Random.Range(0f, 0.6f), d * sp, Random.Range(0.25f, 0.45f), 1f, 0.6f,
+                    new Color(1f, 1f, 1f, 0.55f), new Color(1f, 1f, 1f, 0f), 0f, 2.5f, 26, 0f, ang + spread * Mathf.Rad2Deg, new Vector2(0.9f, 0.06f));
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                Vector2 d = (dir + Random.insideUnitCircle * 0.35f).normalized;
+                Spawn(ProcTex.SoftCircle, origin + d * Random.Range(0.3f, 1.5f), d * range * Random.Range(0.8f, 1.4f), Random.Range(0.4f, 0.8f), 0.5f, 2.2f,
+                    new Color(0.85f, 0.82f, 0.78f, 0.35f), new Color(0.8f, 0.78f, 0.75f, 0f), 0f, 2f, 18);
+            }
         }
 
         public void Whack(Vector2 p, int facing)

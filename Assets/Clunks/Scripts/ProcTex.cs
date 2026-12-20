@@ -333,7 +333,162 @@ namespace Clunks
             new[] { "", "..dd..dd", ".dggddggd", ".dggddggd", ".dggddggd", ".dggddggd", ".dkkddkkd", "..oo..oo", "..yo..yo", "...o...o", "", "" }, // Jetpack
             new[] { "", "", "", "ddddddg", "dggggggbcc", "dggggggbccc", "ddddddg", "nn", "nn", "", "", "" },                         // Schneidbrenner
             new[] { "", "....gg", "...g..g", "...gg.g", "....ggg", ".....gg", "......gg", ".......gg", "........gg", ".........gr", "", "" }, // Reparatur
+            new[] { "", ".........gg", "........g.g", ".......g..g", "......nn.", ".....n", "....n", "..ddd", ".dgggd", ".dgggd", "..ddd", "" },  // Seilwinde
+            new[] { "", "...dddddd", "...dggggd", "...dggggd", "...dddddd", ".....gg", ".....gg", "....gwwg", ".....gg", "......g", "", "" },   // Bohrer
+            new[] { "", "...cccccc", "..c......c", "..c.pppp.c", "..c.pccp.c", "..c.pccp.c", "..c.pppp.c", "..c......c", "...cccccc", "....dddd", "", "" }, // Teleporter
+            new[] { "", "", "..dddd", ".dggggd..w..w", ".dgbbgddddddd", ".dgbbgggggggw", ".dgbbgddddddd", ".dggggd..w..w", "..dddd", "..nn", "..nn", "" }, // Gebläse
         };
+
+        /// <summary>Fallschirm-Kappe (weiß, wird mit der Teamfarbe eingefärbt).</summary>
+        public static Sprite Canopy => Cached("canopy", () =>
+        {
+            const int w = 40, h = 30;
+            var p = Blank(w, h);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = (x + 0.5f - w / 2f) / (w / 2f), dy = (y + 0.5f - 12f) / 14f;
+                    if (dy >= 0f && dx * dx + dy * dy <= 1f)
+                    {
+                        bool stripe = ((int)((dx + 1f) * 3f)) % 2 == 0;
+                        p[y * w + x] = stripe ? new Color32(255, 255, 255, 255) : new Color32(200, 200, 205, 255);
+                    }
+                }
+            // Leinen
+            for (int k = 0; k < 4; k++)
+            {
+                float x0 = 3f + k * 11.3f;
+                for (int y = 0; y < 12; y++)
+                {
+                    float t = y / 12f;
+                    Px(p, w, h, Mathf.RoundToInt(Mathf.Lerp(w / 2f, x0, t)), y, new Color32(60, 60, 64, 255));
+                }
+            }
+            return MakeSprite(FromPixels(p, w, h, true), Defs.PPU, new Vector2(0.5f, 0f));
+        });
+
+        /// <summary>Himmelsverlauf einer Welt.</summary>
+        public static Sprite SkyFor(Theme t) => Cached("sky_" + t.Name, () =>
+        {
+            const int h = 256;
+            var p = Blank(2, h);
+            for (int y = 0; y < h; y++)
+            {
+                float k = y / (h - 1f);
+                Color c = k < 0.45f ? Color.Lerp(t.SkyBot, t.SkyMid, k / 0.45f) : Color.Lerp(t.SkyMid, t.SkyTop, (k - 0.45f) / 0.55f);
+                p[y * 2] = c;
+                p[y * 2 + 1] = c;
+            }
+            return MakeSprite(FromPixels(p, 2, h, false), h, new Vector2(0.5f, 0.5f));
+        });
+
+        /// <summary>Wellige Oberkante der Flüssigkeit in den Farben einer Welt.</summary>
+        public static Sprite LiquidWave(Theme t) => Cached("liq_" + t.Name, () =>
+        {
+            const int w = 64, h = 24;
+            var p = Blank(w, h);
+            for (int x = 0; x < w; x++)
+            {
+                float top = h - 5 + Mathf.Sin(x / (float)w * Mathf.PI * 4f) * 2.5f;
+                for (int y = 0; y < h; y++)
+                {
+                    if (y > top) continue;
+                    float d = top - y;
+                    p[y * w + x] = d < 1.5f ? t.LiqSurf : d < 3f ? t.LiqMid : t.LiqDeep;
+                }
+            }
+            return MakeSprite(FromPixels(p, w, h, false), Defs.PPU, new Vector2(0f, 1f));
+        });
+
+        /// <summary>Kachelbare Hintergrund-Silhouette je Welt-Art (512x160 px, 8 px/Einheit).</summary>
+        public static Sprite Silhouette(int seed, int kind)
+        {
+            if (kind == 0) return Silhouette(seed);
+            return Cached("sil" + kind + "_" + seed, () =>
+            {
+                const int w = 512, h = 160;
+                var p = Blank(w, h);
+                var white = new Color32(255, 255, 255, 255);
+                var rng = new System.Random(seed * 31 + kind);
+                Action<int, int, int, int> rect = (x, y, rw, rh) =>
+                {
+                    for (int o = -w; o <= w; o += w) FillRect(p, w, h, x + o, y, rw, rh, white);
+                };
+                Action<float, float, float> disc = (cx, cy, r) =>
+                {
+                    for (int o = -w; o <= w; o += w) FillDisc(p, w, h, cx + o, cy, r, white);
+                };
+                // Dreieck/Kegel mit Spitze bei (cx, top), Breite unten bw
+                Action<float, float, float> cone = (cx, top, bw) =>
+                {
+                    for (int y = 0; y < (int)top; y++)
+                    {
+                        float half = bw * 0.5f * (1f - y / top);
+                        rect(Mathf.RoundToInt(cx - half), y, Mathf.Max(1, Mathf.RoundToInt(half * 2f)), 1);
+                    }
+                };
+
+                rect(0, 0, w, 14);
+                switch (kind)
+                {
+                    case 1: // Dünen + Ruinen
+                    {
+                        float ph = (float)rng.NextDouble() * 6f;
+                        for (int x = 0; x < w; x++)
+                        {
+                            float hh = 26f + Mathf.Sin(x / (float)w * Mathf.PI * 2f * 2f + ph) * 16f + Mathf.Sin(x / (float)w * Mathf.PI * 2f * 5f) * 7f;
+                            FillRect(p, w, h, x, 0, 1, Mathf.RoundToInt(hh), white);
+                        }
+                        for (int i = 0; i < 3; i++)
+                        {
+                            int x = rng.Next(w), bh = rng.Next(30, 70);
+                            rect(x, 20, 26, bh); rect(x + 4, 20 + bh, 18, 6);
+                            rect(x + 5, 30, 5, 10); // Fensterloch bleibt durch Überlappung angedeutet
+                        }
+                        break;
+                    }
+                    case 2: // Eisgipfel + Fabrikschlote
+                        for (int i = 0; i < 6; i++) cone(rng.Next(w), rng.Next(60, 130), rng.Next(90, 170));
+                        for (int i = 0; i < 2; i++)
+                        {
+                            int x = rng.Next(w);
+                            rect(x, 0, 70, 46); rect(x + 10, 46, 8, 50); rect(x + 40, 46, 10, 66);
+                        }
+                        break;
+                    case 3: // Dschungel: Baumkronen auf Stämmen
+                        for (int i = 0; i < 9; i++)
+                        {
+                            int x = rng.Next(w), th = rng.Next(40, 100);
+                            rect(x, 0, 5, th);
+                            float r = rng.Next(18, 34);
+                            disc(x + 2, th, r); disc(x - r * 0.6f, th - 6, r * 0.7f); disc(x + r * 0.7f, th - 4, r * 0.75f);
+                        }
+                        for (int i = 0; i < 2; i++) { int x = rng.Next(w); rect(x, 0, 40, 34); cone(x + 20, 60, 50); } // Tempel
+                        break;
+                    case 4: // Vulkane + Schornsteine
+                        for (int i = 0; i < 3; i++)
+                        {
+                            float cx = rng.Next(w), top = rng.Next(80, 140);
+                            cone(cx, top, rng.Next(200, 300));
+                        }
+                        for (int i = 0; i < 4; i++) { int x = rng.Next(w); rect(x, 0, 12, rng.Next(50, 110)); }
+                        break;
+                    case 5: // Skyline mit Antennen
+                    {
+                        int x = 0;
+                        while (x < w)
+                        {
+                            int bw = rng.Next(20, 50), bh = rng.Next(30, 140);
+                            rect(x, 0, bw, bh);
+                            if (rng.Next(3) == 0) rect(x + bw / 2, bh, 2, rng.Next(10, 26));
+                            x += bw + rng.Next(0, 8);
+                        }
+                        break;
+                    }
+                }
+                return MakeSprite(FromPixels(p, w, h, false), 8f, Vector2.zero);
+            });
+        }
 
         // ---------------- Hintergrund ----------------
 

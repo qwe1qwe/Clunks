@@ -15,7 +15,7 @@ namespace Clunks
         {
             public GameObject Root;
             public Transform Flip, Body, Arm;
-            public SpriteRenderer BodySr, TipSr, ArmSr;
+            public SpriteRenderer BodySr, TipSr, ArmSr, Chute;
             public int ArmIcon = -2;
             public Vector2 Pos, LastPos;
             public bool Init;
@@ -38,7 +38,7 @@ namespace Clunks
         readonly Transform cross, arrow, marker;
         readonly SpriteRenderer crossSr, arrowSr, markerSr;
         readonly SpriteRenderer[] dots = new SpriteRenderer[10];
-        readonly SpriteRenderer ghost;
+        readonly SpriteRenderer ghost, tpGhost, rope, hook;
         float flameT, torchT;
 
         public Vector2? ProjFollow { get; private set; }
@@ -58,6 +58,12 @@ namespace Clunks
             arrow = arrowSr.transform;
             markerSr = Spr(root.transform, "Marker", ProcTex.Triangle, Vector3.zero, 30, new Color(1f, 0.3f, 0.2f, 0.9f), new Vector3(0.9f, 0.9f, 1f));
             marker = markerSr.transform;
+            tpGhost = Spr(root.transform, "TeleportGhost", ProcTex.Ring, Vector3.zero, 29, Color.white, Vector3.one * 1.1f);
+            tpGhost.enabled = false;
+            rope = Spr(root.transform, "Rope", ProcTex.White, Vector3.zero, 9, new Color(0.75f, 0.7f, 0.6f, 1f), Vector3.one);
+            rope.enabled = false;
+            hook = Spr(root.transform, "Hook", ProcTex.WeaponIcon((int)WeaponId.Grapple), Vector3.zero, 14, Color.white, Vector3.one * 0.7f);
+            hook.enabled = false;
             for (int i = 0; i < dots.Length; i++)
                 dots[i] = Spr(root.transform, "Dot", ProcTex.SoftCircle, Vector3.zero, 29, Color.white, Vector3.one * 0.3f);
             ghost = Spr(root.transform, "GirderGhost", ProcTex.White, Vector3.zero, 28, new Color(0.5f, 1f, 0.5f, 0.5f),
@@ -91,6 +97,16 @@ namespace Clunks
                 dots[k].transform.localScale = Vector3.one * 0.28f;
                 dots[k].color = new Color(1f, 0.35f, 0.2f, 0.8f - k * 0.06f);
             }
+        }
+
+        /// <summary>Vorschau für den Teleporter: Ring an der Zielstelle, grün = Platz, rot = belegt.</summary>
+        public void SetTeleportGhost(bool visible, Vector2 posPx, bool ok)
+        {
+            tpGhost.enabled = visible;
+            if (!visible) return;
+            tpGhost.transform.position = Defs.ToWorld(posPx);
+            tpGhost.transform.rotation = Quaternion.Euler(0f, 0f, Time.time * 120f);
+            tpGhost.color = ok ? new Color(0.45f, 1f, 0.95f, 0.85f) : new Color(1f, 0.35f, 0.3f, 0.85f);
         }
 
         /// <summary>Vorschau für den Stahlträger.</summary>
@@ -143,6 +159,12 @@ namespace Clunks
             var arm = Spr(v.Body, "Arm", ProcTex.BotArm, new Vector3(2f * u, 0f, 0f), 13, Color.white);
             v.Arm = arm.transform;
             v.ArmSr = arm;
+            // Fallschirm (nur sichtbar, wenn er offen ist)
+            if (team != null && team.Gear == GearId.Parachute)
+            {
+                v.Chute = Spr(v.Root.transform, "Chute", ProcTex.Canopy, new Vector3(0f, 1.6f, 0f), 8, Color.Lerp(tc, Color.white, 0.35f));
+                v.Chute.enabled = false;
+            }
             return v;
         }
 
@@ -234,6 +256,7 @@ namespace Clunks
                 float pulse = isActive ? 0.6f + 0.4f * Mathf.Sin(time * 8f) : 0.55f;
                 v.TipSr.color = new Color(tc.r, tc.g, tc.b, pulse);
                 v.Root.transform.rotation = Quaternion.Euler(0f, 0f, b.Grounded ? 0f : Mathf.Clamp(-b.Vel.x * 0.05f, -25f, 25f));
+                if (v.Chute != null) v.Chute.enabled = !b.Grounded && !b.Sunk && b.Vel.y < -100f;
             }
 
             // ---------- Zielhilfen ----------
@@ -287,9 +310,24 @@ namespace Clunks
                 if (torchT <= 0f)
                 {
                     torchT = 0.05f;
-                    Vector2 td = Defs.AimDir(active.Facing, Mathf.Clamp(active.Aim, -60f, 60f));
+                    Vector2 td = w.Drilling ? new Vector2(0f, -1f) : Defs.AimDir(active.Facing, Mathf.Clamp(active.Aim, -60f, 60f));
                     fx.Sparks(Defs.ToWorld(ap + td * 12f), 2, 6f);
                 }
+            }
+
+            // ---------- Seilwinde ----------
+            bool reel = active != null && active.Alive && w.ReelActive;
+            rope.enabled = reel;
+            hook.enabled = reel;
+            if (reel)
+            {
+                Vector2 from = ap + new Vector2(active.Facing * 4f, 4f);
+                Vector2 d = w.ReelAnchor - from;
+                rope.transform.position = Defs.ToWorld((from + w.ReelAnchor) * 0.5f);
+                rope.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+                rope.transform.localScale = new Vector3(d.magnitude / Defs.PPU, 0.09f, 1f);
+                hook.transform.position = Defs.ToWorld(w.ReelAnchor);
+                hook.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
             }
 
             // ---------- Projektile ----------

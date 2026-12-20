@@ -1,5 +1,14 @@
 // Browser-Hilfen für Clunks (nur im WebGL-Build aktiv).
 mergeInto(LibraryManager.library, {
+  // ?join=CODE aus der Adresszeile entfernen (Streamer: Code nicht im Bild)
+  ClunksClearQuery: function () {
+    try {
+      if (window.location.search) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      }
+    } catch (e) {}
+  },
+
   // Text in die echte Zwischenablage des Browsers kopieren.
   // Unitys GUIUtility.systemCopyBuffer bleibt im Browser nur innerhalb von Unity.
   ClunksCopyText: function (ptr) {

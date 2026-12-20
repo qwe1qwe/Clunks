@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Clunks
 {
-    public enum Snd { ExplSmall, ExplBig, Crackle, Launch, Shot, Clang, Build, Zap, Hit, Heal, Splash, Chime, Tick, Win, Jump, Count }
+    public enum Snd { ExplSmall, ExplBig, Crackle, Launch, Shot, Clang, Build, Zap, Hit, Heal, Splash, Chime, Tick, Win, Jump, Gust, Count }
 
     /// <summary>
     /// Ton für Clunks – komplett prozedural erzeugt (keine Audiodateien).
@@ -85,10 +85,11 @@ namespace Clunks
             clips[(int)Snd.Tick] = Make("tick", TickData());
             clips[(int)Snd.Win] = Make("win", BellsData(new[] { 523f, 659f, 784f, 1046f }, 0.15f, 1.7f, true));
             clips[(int)Snd.Jump] = Make("jump", JumpData());
+            clips[(int)Snd.Gust] = Make("gust", GustData());
 
             loopJet.clip = Make("jet", JetData());
             loopTorch.clip = Make("torch", CrackleData(1.5f, 90f, true));
-            loopAcid.clip = Make("acid", BubblesData(2f, 40f, 0f, false));
+            loopAcid.clip = Make("acid", AcidData());
 
             ApplyVolumes();
             StartCoroutine(BuildMusic());
@@ -168,22 +169,26 @@ namespace Clunks
             if (at.HasValue) I.Spatial(at.Value, out pan, out att);
             I.Loop(I.loopJet, jet, 0.35f * att, pan);
             I.Loop(I.loopTorch, torch, 0.3f * att, pan);
-            I.Loop(I.loopAcid, acid, 0.3f, 0f);
+            I.Loop(I.loopAcid, acid, 0.45f, 0f);
         }
 
         void Loop(AudioSource a, bool on, float vol, float pan)
         {
             on &= SfxOn && SfxVol > 0f;
-            if (on)
-            {
-                a.volume = vol * SfxVol;
-                a.panStereo = pan;
-                if (!a.isPlaying) a.Play();
-            }
-            else if (a.isPlaying) a.Stop();
+            // weich ein- und ausblenden statt hart an/aus
+            float goal = on ? vol * SfxVol : 0f;
+            float step = Time.unscaledDeltaTime * (on ? 1.5f : 2.5f);
+            if (on && !a.isPlaying) { a.volume = 0f; a.Play(); }
+            a.volume = Mathf.MoveTowards(a.volume, goal, step);
+            a.panStereo = pan;
+            if (!on && a.isPlaying && a.volume <= 0.001f) a.Stop();
         }
 
-        public static void StopLoops() => SetLoops(false, false, false, null);
+        public static void StopLoops()
+        {
+            if (I == null || I.loopJet == null) return;
+            I.loopJet.Stop(); I.loopTorch.Stop(); I.loopAcid.Stop();
+        }
 
         // =====================================================================
         // Synthese
@@ -438,6 +443,61 @@ namespace Clunks
                 }
             }
             return decay ? Finish(d, 0.6f) : FinishLoop(d, 0.5f);
+        }
+
+        /// <summary>Druckluftstoß: anschwellendes, gefiltertes Rauschen.</summary>
+        float[] GustData()
+        {
+            int n = (int)(SR * 0.7f);
+            var d = new float[n];
+            float lp = 0f, lp2 = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)SR;
+                float env = Mathf.Min(1f, t / 0.05f) * Mathf.Exp(-t * 4.5f);
+                float cut = 0.05f + 0.25f * Mathf.Exp(-t * 6f);
+                lp += cut * (Noise() - lp);
+                lp2 += 0.5f * (lp - lp2);
+                d[i] = (lp * 1.4f - lp2 * 0.6f) * env;
+            }
+            return Finish(d, 0.7f);
+        }
+
+        /// <summary>Steigende Säure: tiefes, zähes Brodeln mit dumpfen Blubbern und leisem Zischen.</summary>
+        float[] AcidData()
+        {
+            int n = (int)(SR * 4f);
+            var d = new float[n];
+            // tiefes Grollen: zweifach gefiltertes Rauschen, langsam pulsierend
+            float lp = 0f, lp2 = 0f, hp = 0f, prev = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)SR;
+                float x = Noise();
+                lp += 0.02f * (x - lp);
+                lp2 += 0.04f * (lp - lp2);
+                float swell = 0.75f + 0.25f * Mathf.Sin(2f * Mathf.PI * t * 0.5f);   // 2 s Periode → nahtlos
+                hp = 0.97f * (hp + x - prev); prev = x;
+                d[i] = lp2 * 9f * swell + hp * 0.012f;
+            }
+            // dumpfe „Blubb“-Blasen: tiefer Ton, der beim Platzen leicht nach oben geht
+            int count = 22;
+            for (int k = 0; k < count; k++)
+            {
+                int at = rng.Next(n);
+                float f0 = 90f + (float)rng.NextDouble() * 110f;
+                int l = (int)(SR * (0.09f + (float)rng.NextDouble() * 0.08f));
+                float amp = 0.25f + (float)rng.NextDouble() * 0.35f;
+                float ph = 0f;
+                for (int j = 0; j < l; j++)
+                {
+                    float tj = j / (float)l;
+                    ph += f0 * (1f + tj * tj * 0.8f) / SR;
+                    float env = Mathf.Sin(Mathf.PI * tj) * (1f - tj * 0.5f);
+                    d[(at + j) % n] += Mathf.Sin(2f * Mathf.PI * ph) * env * amp;
+                }
+            }
+            return FinishLoop(d, 0.55f);
         }
 
         float[] JetData()

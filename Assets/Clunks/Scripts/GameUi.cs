@@ -90,12 +90,42 @@ namespace Clunks
             EnsureStyles();
             switch (ui)
             {
-                case UiState.Menu: if (audioPanel) DrawAudio(); else DrawMenu(); break;
+                case UiState.Menu: if (inviteCode != null) DrawInvite(); else if (audioPanel) DrawAudio(); else DrawMenu(); break;
                 case UiState.Browse: DrawBrowse(); break;
                 case UiState.Connecting: DrawConnecting(); break;
                 case UiState.Lobby: DrawLobby(); break;
                 case UiState.Match: DrawMatch(); break;
             }
+        }
+
+        // ---------------- Einladung per Link ----------------
+
+        bool showCode;
+
+        void DrawInvite()
+        {
+            BeginPanel(560, 330);
+            GUILayout.Label("Einladung zu Clunks", sBig, GUILayout.Height(S(50)));
+            GUILayout.Label("Du wurdest zu einer Online-Partie eingeladen. Wie willst du heißen?", sSmall);
+            GUILayout.Space(S(8));
+            GUILayout.Label("Dein Name", sSmall);
+            playerName = GUILayout.TextField(playerName ?? "", 16, sField);
+            GUILayout.FlexibleSpace();
+            Status();
+            GUILayout.BeginHorizontal();
+            bool enter = Event.current.type == EventType.KeyDown && (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter);
+            if (GUILayout.Button("Beitreten", sButton) || enter)
+            {
+                if (string.IsNullOrWhiteSpace(playerName)) status = "Bitte einen Namen eingeben.";
+                else
+                {
+                    string code = inviteCode;
+                    Defer(() => { inviteCode = null; JoinOnline(code); });
+                }
+            }
+            if (GUILayout.Button("Abbrechen", sButton)) Defer(() => { inviteCode = null; status = ""; });
+            GUILayout.EndHorizontal();
+            EndPanel();
         }
 
         // ---------------- Audio-Einstellungen ----------------
@@ -168,7 +198,7 @@ namespace Clunks
 
             GUILayout.BeginArea(R(x + 24, y + 14, w - 48, 120));
             GUILayout.Label("CLUNKS", sTitle, GUILayout.Height(S(64)));
-            GUILayout.Label("Schrottplatz-Roboter  •  Runden-Artillerie  •  LAN, Online & Handy", sSub);
+            GUILayout.Label("Schrottplatz-Roboter  •  Runden-Artillerie", sSub);
             GUILayout.EndArea();
 
             // Linke Spalte: Name, LAN, Hot-Seat
@@ -287,7 +317,9 @@ namespace Clunks
             if (IsHost && !string.IsNullOrEmpty(hostCode))
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Online-Code: " + hostCode, sLabel);
+                // Code standardmäßig verdeckt (Streamer) – per Klick einblendbar
+                GUILayout.Label("Online-Code: " + (showCode ? hostCode : new string('•', hostCode.Length)), sLabel);
+                if (GUILayout.Button(showCode ? "Verbergen" : "Zeigen", sButton, GUILayout.Width(S(130)))) showCode = !showCode;
                 if (GUILayout.Button("Code kopieren", sButton, GUILayout.Width(S(170))))
                 {
                     WebBridge.Copy(hostCode);
@@ -439,6 +471,8 @@ namespace Clunks
                 { int dd = d; EditCfg(x => x.suddenDeathRound = StepSd(x.suddenDeathRound, dd)); }
             if (Stepper("Säure-Anstieg pro Runde", c.map.acidRise + " px", out d))
                 { int dd = d; EditCfg(x => x.map.acidRise = Mathf.Clamp(x.map.acidRise + dd * 10, 0, 200)); }
+            if (Stepper("Welt", c.map.theme, out d))
+                { int dd = d; EditCfg(x => x.map.theme = Themes.Names[(Themes.NameIndex(x.map.theme) + dd + Themes.Names.Length) % Themes.Names.Length]); }
             if (Stepper("Karte", c.map.style, out d))
                 { int dd = d; EditCfg(x => x.map.style = Defs.MapStyles[(ModConfig.StyleIndex(x.map.style) + dd + Defs.MapStyles.Length) % Defs.MapStyles.Length]); }
             if (Stepper("Kartengröße", c.map.size, out d))
@@ -1026,14 +1060,14 @@ namespace Clunks
             {
                 string sdInfo = "";
                 Color sdCol = new Color(0.75f, 1f, 0.5f);
-                if (w.AcidRising) { sdInfo = "DIE SÄURE STEIGT!"; sdCol = new Color(0.6f, 1f, 0.3f); }
+                if (w.AcidRising) { sdInfo = Themes.Current.LiquidThe.ToUpperInvariant() + " STEIGT!"; sdCol = new Color(0.6f, 1f, 0.3f); }
                 else if (w.SuddenDeathTurn > 0)
                 {
-                    if (w.Round < w.SuddenDeathTurn) sdInfo = "Runde " + Mathf.Max(1, w.Round) + "  •  Säure steigt nach Runde " + w.SuddenDeathTurn;
-                    else { sdInfo = "Runde " + w.Round + "  •  SUDDEN DEATH – Säure steigt nach jeder Runde"; sdCol = new Color(1f, 0.5f, 0.3f); }
+                    if (w.Round < w.SuddenDeathTurn) sdInfo = "Runde " + Mathf.Max(1, w.Round) + "  •  " + Themes.Current.Liquid + " steigt nach Runde " + w.SuddenDeathTurn;
+                    else { sdInfo = "Runde " + w.Round + "  •  SUDDEN DEATH: " + Themes.Current.Liquid + " steigt jede Runde"; sdCol = new Color(1f, 0.5f, 0.3f); }
                 }
                 else sdInfo = "Runde " + Mathf.Max(1, w.Round);
-                if (sdInfo.Length > 0) ShadowLabel(R(wr.x - 60, wr.y + 34, wr.width + 120, 20), sdInfo, sSmallCenter, sdCol);
+                if (sdInfo.Length > 0) ShadowLabel(R(VW / 2f - 330, wr.y + 34, 660, 22), sdInfo, sSmallCenter, sdCol);
 
                 if (w.JetActive)
                 {
@@ -1095,10 +1129,11 @@ namespace Clunks
             DrawHudBtn(bRight, ">", bc2);
             bool buildMode = w.Weapon == WeaponId.Girder;
             bool craneMode = w.Weapon == WeaponId.ScrapRain && w.Phase == Phase.Turn && !w.HasFired;
-            DrawHudBtn(bUp, buildMode ? "Drehen\n+" : craneMode ? "Ziel\nhoch" : "Zielen\nhoch", bc2);
-            DrawHudBtn(bDown, buildMode ? "Drehen\n-" : craneMode ? "Ziel\nrunter" : "Zielen\nrunter", bc2);
-            DrawHudBtn(bJump, w.JetActive ? "Jetpack\naus" : craneMode ? "Richtung\nwechseln" : "Springen\n(2x Salto)", bc2);
-            string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
+            bool tpMode = w.Weapon == WeaponId.Teleport && w.Phase == Phase.Turn && !w.HasFired;
+            DrawHudBtn(bUp, buildMode ? "Drehen\n+" : (craneMode || tpMode) ? "Ziel\nhoch" : "Zielen\nhoch", bc2);
+            DrawHudBtn(bDown, buildMode ? "Drehen\n-" : (craneMode || tpMode) ? "Ziel\nrunter" : "Zielen\nrunter", bc2);
+            DrawHudBtn(bJump, w.JetActive ? "Jetpack\naus" : w.ReelActive ? "Seil\nloslassen" : craneMode ? "Richtung\nwechseln" : tpMode ? "–" : "Springen\n(2x Salto)", bc2);
+            string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : tpMode ? "BEAMEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
             DrawHudBtn(bFire, fireLabel, new Color(0.6f, 0.15f, 0.1f, 0.7f));
             DrawHudBtn(bMenu, "Menü", new Color(0.12f, 0.1f, 0.14f, 0.75f));
             DrawHudBtn(bWeapons, weaponMenu ? "Waffen\nzu" : "Waffen", bc2);

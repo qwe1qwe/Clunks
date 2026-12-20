@@ -426,8 +426,8 @@ namespace Clunks
                     // Front
                     MakeTileRenderer("T" + idx, sprite, basePos, -500, Color.white);
                     // Seitenfläche (Tiefe) – zwei versetzte, dunklere Kopien = 2.5D-Effekt
-                    MakeTileRenderer("D1_" + idx, sprite, basePos + new Vector3(0.17f, 0.14f, 0f), -510, new Color(0.52f, 0.44f, 0.46f, 1f));
-                    MakeTileRenderer("D2_" + idx, sprite, basePos + new Vector3(0.36f, 0.30f, 0f), -515, new Color(0.30f, 0.25f, 0.30f, 1f));
+                    MakeTileRenderer("D1_" + idx, sprite, basePos + new Vector3(0.17f, 0.14f, 0f), -510, Themes.Current.Depth1);
+                    MakeTileRenderer("D2_" + idx, sprite, basePos + new Vector3(0.36f, 0.30f, 0f), -515, Themes.Current.Depth2);
                 }
             }
         }
@@ -471,51 +471,126 @@ namespace Clunks
             int i = y * W + x;
             byte m = Mask[i];
             if (m == 0) return Clear;
+            var th = Themes.Current;
             bool airBelow = y > 0 && Mask[i - W] == 0;
             bool airSide = (x > 0 && Mask[i - 1] == 0) || (x < W - 1 && Mask[i + 1] == 0);
             uint h = Hash(x, y);
             float r, g, b;
+            float glow = 0f;   // leuchtende Pixel (Glut, Neon) werden nicht abgedunkelt
 
             if (m == 1)
             {
-                uint cell = Hash(x / 6 + 9173, (y + (x / 6 % 2) * 3) / 5 + 311);
-                int k = (int)(cell % 20);
-                if (k < 9) { r = 118; g = 70; b = 44; }
-                else if (k < 13) { r = 86; g = 52; b = 38; }
-                else if (k < 16) { r = 98; g = 96; b = 102; }
-                else if (k < 18) { r = 60; g = 82; b = 110; }
-                else if (k < 19) { r = 150; g = 124; b = 52; }
-                else { r = 70; g = 96; b = 60; }
-
-                if (top < 2) { r = 214; g = 122; b = 60; }
-                else if (top < 5)
+                Color32 c = MainColor(th, x, y, h, ref glow);
+                r = c.r; g = c.g; b = c.b;
+                if (top < th.TopDepth) { r = th.Top.r; g = th.Top.g; b = th.Top.b; glow = 0f; }
+                else if (top < th.TopDepth + 3)
                 {
-                    float t = (top - 2) / 3f;
-                    r = Mathf.Lerp(178, r, t); g = Mathf.Lerp(98, g, t); b = Mathf.Lerp(52, b, t);
+                    float t = (top - th.TopDepth) / 3f;
+                    r = Mathf.Lerp(th.TopFade.r, r, t); g = Mathf.Lerp(th.TopFade.g, g, t); b = Mathf.Lerp(th.TopFade.b, b, t);
                 }
+                // Dschungel: herabhängendes Moos/Gras an der Oberkante
+                if (th.Pattern == 3 && top >= th.TopDepth && top < th.TopDepth + 4 && (h % 5) == 0)
+                { r = th.Accent.r; g = th.Accent.g; b = th.Accent.b; }
             }
             else if (m == 2)
             {
-                r = 126; g = 134; b = 146;
+                r = th.Steel.r; g = th.Steel.g; b = th.Steel.b;
                 bool seam = (x % 48) == 0 || (y % 20) == 0;
                 bool rivet = ((x % 48) == 4 || (x % 48) == 44) && (y % 20) == 10;
                 if (seam) { r *= 0.7f; g *= 0.7f; b *= 0.72f; }
-                if (rivet) { r = 190; g = 196; b = 204; }
-                if (top < 1) { r = 196; g = 206; b = 218; }
+                if (rivet) { r = Mathf.Min(255, r * 1.45f); g = Mathf.Min(255, g * 1.45f); b = Mathf.Min(255, b * 1.4f); }
+                if (top < 1) { r = th.SteelTop.r; g = th.SteelTop.g; b = th.SteelTop.b; if (th.Pattern >= 4) glow = 1f; }
+                if (th.Pattern == 3 && (Hash(x / 3, y / 3) % 7) == 0) { r = th.Accent.r; g = th.Accent.g; b = th.Accent.b; } // bewachsen
+                if (th.Pattern == 2 && (h % 9) == 0) { r = 236; g = 244; b = 252; }                                          // Reif
             }
             else
             {
-                r = 42; g = 42; b = 48;
-                if (((x + y) % 6) == 0) { r = 30; g = 30; b = 34; }
-                if (top < 1) { r = 74; g = 74; b = 82; }
+                r = th.Rubber.r; g = th.Rubber.g; b = th.Rubber.b;
+                if (((x + y) % 6) == 0) { r *= 0.72f; g *= 0.72f; b *= 0.72f; }
+                if (top < 1) { r = th.RubberTop.r; g = th.RubberTop.g; b = th.RubberTop.b; }
             }
 
             float shade = 1f - Mathf.Min(top, 8) * 0.012f;
             if (airBelow) shade *= 0.62f;
             else if (airSide) shade *= 0.82f;
             shade *= 1f + (((h & 255) / 255f) - 0.5f) * 0.14f;
+            shade = Mathf.Lerp(shade, 1f, glow);
             shade *= 1f - scorch[i] / 255f * 0.7f;
             return new Color32(C(r * shade), C(g * shade), C(b * shade), 255);
+        }
+
+        /// <summary>Muster des Hauptmaterials je Welt.</summary>
+        Color32 MainColor(Theme th, int x, int y, uint h, ref float glow)
+        {
+            var mat = th.Mat;
+            switch (th.Pattern)
+            {
+                case 1: // Rostwüste: wellige Sandsteinschichten mit Körnung
+                {
+                    int band = (y + (int)(Mathf.Sin(x * 0.021f) * 9f + Mathf.Sin(x * 0.057f + 1.3f) * 4f)) / 7;
+                    var c = mat[(int)(Hash(band, 77) % (uint)mat.Length)];
+                    if ((h % 23) == 0) c = th.Accent;              // dunkle Steinchen
+                    return c;
+                }
+                case 2: // Eisfabrik: große Eisschollen mit hellen Rissen
+                {
+                    int cx = (x + y / 2) / 22, cy = (y - x / 3) / 16;
+                    var c = mat[(int)(Hash(cx + 4001, cy + 17) % (uint)mat.Length)];
+                    int lx = (x + y / 2) % 22, ly = ((y - x / 3) % 16 + 16) % 16;
+                    uint ch = Hash(cx + 7, cy + 99);
+                    if ((lx == 0 && (ch % 3) == 0) || (ly == 0 && (ch % 4) == 1)) c = th.Accent;   // einzelne Risse
+                    else if (((x - y * 2) % 37 + 37) % 37 == 0 && (ch % 2) == 0) c = th.Accent;      // Schrägrisse
+                    else if (((x * 3 + y) % 29) == 0) c = new Color32(230, 246, 255, 255); // Glitzern
+                    return c;
+                }
+                case 3: // Dschungelruine: Erde mit eingelagerten Steinen und Wurzeln
+                {
+                    uint stone = Hash(x / 9 + 911, y / 7 + 33);
+                    if ((stone % 5) == 0)
+                    {
+                        int lx = x % 9, ly = y % 7;
+                        if (lx > 0 && ly > 0 && lx < 8) return mat[2 + (int)(stone % 2)];
+                    }
+                    if (((x + (y / 3)) % 31) == 0 && (h % 3) != 0) return mat[4];   // Wurzeln
+                    return mat[(int)(Hash(x / 4, y / 4) % 2)];
+                }
+                case 4: // Gießerei: Basaltblöcke mit glühenden Adern
+                {
+                    var c = mat[(int)(Hash(x / 7 + 55, y / 6 + 9) % (uint)mat.Length)];
+                    float vein = Mathf.Sin(x * 0.045f + Mathf.Sin(y * 0.06f) * 2.2f) + Mathf.Sin(y * 0.08f + x * 0.013f);
+                    if (Mathf.Abs(vein) < 0.06f && (h % 4) != 0) { glow = 1f; return th.Accent; }
+                    if (Mathf.Abs(vein) < 0.12f) return new Color32(150, 60, 30, 255);
+                    return c;
+                }
+                case 5: // Neonstadt: Betonblöcke mit Fenstern und Leuchtstreifen
+                {
+                    int bx = x / 40, by = y / 32;
+                    uint bh = Hash(bx + 123, by + 456);
+                    var c = mat[(int)(bh % (uint)mat.Length)];
+                    int lx = x % 40, ly = y % 32;
+                    if (lx < 2 || ly < 2) return new Color32((byte)(c.r * 0.7f), (byte)(c.g * 0.7f), (byte)(c.b * 0.75f), 255);
+                    if (ly == 16 && (bh % 4) == 0) { glow = 1f; return (bh % 8) == 0 ? th.Accent : new Color32(80, 240, 255, 255); }
+                    bool win = (lx % 10) >= 3 && (lx % 10) <= 7 && (ly % 10) >= 4 && (ly % 10) <= 8;
+                    if (win)
+                    {
+                        bool lit = (Hash(x / 10, y / 10) % 3) == 0;
+                        if (lit) { glow = 0.7f; return new Color32(255, 226, 130, 255); }
+                        return new Color32(34, 36, 50, 255);
+                    }
+                    return c;
+                }
+                default: // Schrottplatz: zusammengepresste Schrottblöcke
+                {
+                    uint cell = Hash(x / 6 + 9173, (y + (x / 6 % 2) * 3) / 5 + 311);
+                    int k = (int)(cell % 20);
+                    if (k < 9) return mat[0];
+                    if (k < 13) return mat[1];
+                    if (k < 16) return mat[2];
+                    if (k < 18) return mat[3];
+                    if (k < 19) return mat[4];
+                    return mat[5];
+                }
+            }
         }
 
         void Recolor(int xa, int ya, int xb, int yb)

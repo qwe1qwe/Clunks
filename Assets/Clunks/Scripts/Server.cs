@@ -54,6 +54,8 @@ namespace Clunks
         float jetT;
         Vector2 torchDir;
         float torchAcc, torchStuck;
+        float reelT, reelStuck;
+        public const float ParachuteOpen = 260f, ParachuteSink = 120f;
         readonly List<BotState> torchHit = new List<BotState>();
 
         const float R = Defs.BotRadius;
@@ -291,7 +293,9 @@ namespace Clunks
             Defs.Apply(cfg);
             int styleIdx = ModConfig.StyleIndex(cfg.map.style);
             int style = styleIdx <= 0 ? rng.Next(1, Defs.MapStyles.Length) : styleIdx;
-            var w = new WorldState { Seed = seed, TurnTime = cfg.turnTime, SuddenDeathTurn = cfg.suddenDeathRound, MapStyle = (byte)style, Cfg = cfg };
+            int themeIdx = Themes.NameIndex(cfg.map.theme);
+            int theme = themeIdx <= 0 ? rng.Next(0, Themes.All.Length) : themeIdx - 1;
+            var w = new WorldState { Seed = seed, TurnTime = cfg.turnTime, SuddenDeathTurn = cfg.suddenDeathRound, MapStyle = (byte)style, MapTheme = (byte)theme, Cfg = cfg };
             w.AcidLevel = Defs.AcidStart;
             w.WeaponEnabled = new bool[Defs.WeaponCount];
             for (int i = 0; i < w.WeaponEnabled.Length; i++)
@@ -432,7 +436,7 @@ namespace Clunks
             }
 
             // Feuern (nicht während Jetpack/Brenner)
-            if (control && w.Phase == Phase.Turn && !w.JetActive && w.TorchTime <= 0f) HandleFire(a, dt);
+            if (control && w.Phase == Phase.Turn && !w.JetActive && w.TorchTime <= 0f && !w.ReelActive) HandleFire(a, dt);
             else { w.Charging = false; if (!w.HasFired) w.Charge = 0f; }
 
             // Jetpack
@@ -444,10 +448,14 @@ namespace Clunks
 
             fireDown = fireUp = false;
 
+            // Seilwinde
+            if (w.ReelActive && !control) EndReel();
+
             // Bots
             foreach (var b in w.Bots)
             {
                 if (control && b == a && w.TorchTime > 0f) { StepTorch(a, dt); continue; }
+                if (control && b == a && w.ReelActive) { StepReel(a, dt); continue; }
                 int mv = (control && b == a && !w.Charging && !guided) ? inMove : 0;
                 StepBot(b, dt, mv);
             }
@@ -476,6 +484,8 @@ namespace Clunks
             w.Timer = 0f;
             w.Charging = false;
             w.JetActive = false;
+            w.ReelActive = false;
+            w.Drilling = false;
             if (w.TorchTime > 0f)
             {
                 w.TorchTime = 0f;
@@ -539,7 +549,8 @@ namespace Clunks
                     b.Alive = false;
                     b.Hp = 0f;
                     b.Sunk = false;
-                    Explode(b.Pos, 22, 20f, 2);
+                    bool revenge = w.Team(b.Team).Gear == GearId.Vengeance;
+                    Explode(b.Pos, revenge ? 36 : 22, revenge ? 40f : 20f, revenge ? (byte)3 : (byte)2);
                     settleWait = 1.4f;         // Explosion ansehen, dann die nächste Figur
                     return;
                 }
@@ -627,8 +638,21 @@ namespace Clunks
             w.Charge = 0f;
             w.JetActive = false;
             w.TorchTime = 0f;
+            w.Drilling = false;
+            w.ReelActive = false;
             w.HasTarget = false;
             w.BuildAngle = 0;
+
+            // Selbstreparatur: alle Figuren des Teams heilen zu Beginn seines Zugs etwas
+            if (nextTeam.Gear == GearId.SelfRepair)
+                foreach (var b in w.Bots)
+                {
+                    if (b.Team != nextTeam.Id || !b.Alive || b.Sunk || b.Hp <= 0f) continue;
+                    float before = b.Hp;
+                    b.Hp = Mathf.Min(b.MaxHp, b.Hp + 8f);
+                    int healed = Mathf.RoundToInt(b.Hp - before);
+                    if (healed > 0) EmitDamage(b, -healed);
+                }
             w.Wind = Mathf.Round(((float)rng.NextDouble() * 2f - 1f) * 10f) / 10f * Defs.Cfg.wind;
             w.Weapon = FirstWeapon(nextTeam); // jeder Zug startet mit Waffe 1
             w.RainDir = 1;
@@ -644,6 +668,7 @@ namespace Clunks
             if (a == null || !a.Alive || w.Charging || w.TorchTime > 0f) return;
             if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return;
             if (w.JetActive) { EndJet(); return; }
+            if (w.ReelActive) { EndReel(); return; }
             var t = w.Team(a.Team);
             float jm = Defs.JumpMul(t.Gear);
             if (a.Grounded)
@@ -672,7 +697,7 @@ namespace Clunks
         void SelectWeapon(byte id)
         {
             var w = World;
-            if (w.Phase != Phase.Turn || w.HasFired || w.Charging || w.JetActive || w.TorchTime > 0f) return;
+            if (w.Phase != Phase.Turn || w.HasFired || w.Charging || w.JetActive || w.TorchTime > 0f || w.ReelActive) return;
             if (id >= Defs.WeaponCount) return;
             var t = w.ActiveTeam;
             if (t == null) return;
@@ -786,8 +811,60 @@ namespace Clunks
                     w.JetFuel = Defs.JetFuelFor(team.Gear);
                     jetT = 0f;
                     break;
+                case WeaponId.Grapple:
+                {
+                    // Haken fliegt geradeaus bis zum ersten Gelände (Reichweite = radius)
+                    Vector2 start = a.Pos + dir * (R + 2f);
+                    Vector2 p = start;
+                    bool hit = false;
+                    for (float d = 0f; d < wm.radius; d += 2f)
+                    {
+                        p = start + dir * d;
+                        if (Terrain.SolidAt(p)) { hit = true; break; }
+                    }
+                    EmitTracer(start, p);
+                    if (!hit) return;                       // ins Leere: nichts verbraucht
+                    w.ReelActive = true;
+                    w.ReelAnchor = p;
+                    reelT = 0f;
+                    reelStuck = 0f;
+                    a.Grounded = false;
+                    a.Pos.y += 1f;
+                    break;
+                }
+                case WeaponId.Drill:
+                    torchDir = new Vector2(0f, -1f);
+                    w.Drilling = true;
+                    w.TorchTime = Defs.DrillTime;
+                    torchAcc = 5f;
+                    torchStuck = 0f;
+                    torchHit.Clear();
+                    a.Vel = Vector2.zero;
+                    break;
+                case WeaponId.Teleport:
+                {
+                    if (!w.HasTarget) return;
+                    Vector2 tp = new Vector2(Mathf.Round(w.Target.x), Mathf.Round(w.Target.y));
+                    if (!Defs.TeleportFits(Terrain, w.AcidLevel, tp)) return; // kein Platz: nichts verbraucht
+                    Vector2 from = a.Pos;
+                    Emit(MsgIO.Build(MsgType.EvZap, wr =>
+                    {
+                        wr.Write((byte)2);
+                        wr.WriteV2(from);
+                        wr.WriteV2(tp);
+                    }));
+                    a.Pos = tp;
+                    a.Vel = Vector2.zero;
+                    a.Grounded = false;
+                    w.HasTarget = false;
+                    break;
+                }
+                case WeaponId.Blower:
+                    Blow(a, dir, wm);
+                    break;
                 case WeaponId.Torch:
                     torchDir = Defs.AimDir(a.Facing, Mathf.Clamp(a.Aim, -60f, 60f));
+                    w.Drilling = false;
                     w.TorchTime = Defs.TorchTime;
                     torchAcc = 5f;
                     torchStuck = 0f;
@@ -806,7 +883,7 @@ namespace Clunks
                 w.Phase = Phase.Retreat;
                 w.Timer = Defs.Retreat(team.Gear);
             }
-            else if (!Defs.HasAmmo(team, (int)def.Id) && def.Id == WeaponId.Girder)
+            else if (!Defs.HasAmmo(team, (int)def.Id) && (def.Id == WeaponId.Girder || def.Id == WeaponId.Teleport))
             {
                 w.Weapon = FirstWeapon(team);
             }
@@ -1107,29 +1184,112 @@ namespace Clunks
             w.Weapon = t != null ? FirstWeapon(t) : WeaponId.Rivet;
         }
 
+        // ---------------- Seilwinde ----------------
+
+        void StepReel(BotState a, float dt)
+        {
+            var w = World;
+            reelT += dt;
+            float speed = Defs.Cfg.W(WeaponId.Grapple).speed;
+            Vector2 to = w.ReelAnchor - a.Pos;
+            float dist = to.magnitude;
+            if (dist < R + 5f || reelT > 3f) { EndReel(); return; }
+            Vector2 dirn = to / dist;
+            Vector2 np = a.Pos + dirn * Mathf.Min(dist, speed * dt);
+            if (Terrain.CircleHits(np, R * 0.95f))
+            {
+                // kleine Kanten umgehen: erst etwas anheben
+                Vector2 up = np + new Vector2(0f, 3f);
+                if (!Terrain.CircleHits(up, R * 0.95f)) { a.Pos = up; reelStuck = 0f; }
+                else { reelStuck += dt; if (reelStuck > 0.3f) { EndReel(); return; } }
+            }
+            else { a.Pos = np; reelStuck = 0f; }
+            a.Vel = dirn * speed * 0.55f;   // Schwung beim Loslassen
+            a.Grounded = false;
+            if (Mathf.Abs(dirn.x) > 0.2f) a.Facing = (sbyte)(dirn.x > 0f ? 1 : -1);
+        }
+
+        void EndReel()
+        {
+            var w = World;
+            if (!w.ReelActive) return;
+            w.ReelActive = false;
+            var a = w.Active;
+            if (a != null) { a.Grounded = false; a.Vel *= 0.6f; }
+            var t = w.ActiveTeam;
+            if (t != null && !Defs.HasAmmo(t, (int)WeaponId.Grapple)) w.Weapon = FirstWeapon(t);
+        }
+
+        // ---------------- Druckluftgebläse ----------------
+
+        void Blow(BotState a, Vector2 dir, WeaponMod wm)
+        {
+            var w = World;
+            Vector2 origin = a.Pos + dir * (R + 2f);
+            float range = Mathf.Max(20f, wm.radius);
+            Vector2 push = (dir * 0.85f + Vector2.up * 0.38f).normalized;
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b.Sunk || b == a) continue;
+                Vector2 d = b.Pos - origin;
+                float dist = d.magnitude;
+                if (dist > range) continue;
+                if (dist > 4f && Vector2.Dot(d / dist, dir) < 0.6f) continue;   // ca. 53° Kegel
+                float f = 1f - dist / range * 0.55f;
+                b.Vel += push * wm.speed * f * Defs.KnockMul(w.Team(b.Team).Gear);
+                b.Grounded = false;
+                b.Pos.y += 1f;
+                if (wm.damage > 0f) Damage(b, Mathf.RoundToInt(wm.damage));
+            }
+            foreach (var p in w.Projs)
+            {
+                Vector2 d = p.Pos - origin;
+                float dist = d.magnitude;
+                if (dist > range) continue;
+                if (dist > 4f && Vector2.Dot(d / dist, dir) < 0.6f) continue;
+                float f = 1f - dist / range * 0.55f;
+                p.Vel += push * wm.speed * 0.8f * f;
+                p.Resting = false;
+            }
+            sbyte dx = (sbyte)Mathf.RoundToInt(dir.x * 100f), dy = (sbyte)Mathf.RoundToInt(dir.y * 100f);
+            short rg = (short)range;
+            Emit(MsgIO.Build(MsgType.EvGust, wr =>
+            {
+                wr.WriteV2(origin);
+                wr.Write(dx);
+                wr.Write(dy);
+                wr.Write(rg);
+            }));
+        }
+
         void StepTorch(BotState a, float dt)
         {
             var w = World;
             w.TorchTime -= dt;
-            var bm = Defs.Cfg.W(WeaponId.Torch);
+            var bm = Defs.Cfg.W(w.Drilling ? WeaponId.Drill : WeaponId.Torch);
             float step = bm.speed * dt;
 
             torchAcc += step;
+            Vector2 head = a.Pos + torchDir * 9f;
             if (torchAcc >= 5f)
             {
                 torchAcc = 0f;
-                Vector2 head = a.Pos + torchDir * 7f;
                 Explode(head, Mathf.Max(9, bm.radius), 0f, 4);
-                foreach (var b in w.Bots)
+            }
+            // Figuren in der Flamme: jede einmal pro Brennvorgang treffen (Schaden + wegschleudern)
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b.Sunk || b == a || torchHit.Contains(b)) continue;
+                float reach = R + Mathf.Max(9, bm.radius) + 2f;
+                if ((b.Pos - head).sqrMagnitude < reach * reach)
                 {
-                    if (!b.Alive || b == a || torchHit.Contains(b)) continue;
-                    if ((b.Pos - head).sqrMagnitude < 16f * 16f)
-                    {
-                        torchHit.Add(b);
-                        b.Vel += torchDir * 160f + Vector2.up * 80f;
-                        b.Grounded = false;
-                        Damage(b, Mathf.RoundToInt(bm.damage));
-                    }
+                    torchHit.Add(b);
+                    if (w.Drilling) b.Vel += new Vector2(b.Pos.x >= a.Pos.x ? 150f : -150f, 170f);   // Bohrer: zur Seite schleudern
+                    else b.Vel += torchDir * 180f + Vector2.up * 110f;
+                    b.Grounded = false;
+                    b.Pos.y += 1f;
+                    Damage(b, Mathf.RoundToInt(bm.damage));
+                    EmitWhack(head, a.Facing);
                 }
             }
 
@@ -1156,6 +1316,7 @@ namespace Clunks
             if (w.TorchTime <= 0f || torchStuck > 0.5f || !a.Alive)
             {
                 w.TorchTime = 0f;
+                w.Drilling = false;
                 a.Grounded = false;
                 w.Weapon = FirstWeapon(w.Team(a.Team));
             }
@@ -1176,6 +1337,7 @@ namespace Clunks
                 return;
             }
             var gear = w.Team(b.Team).Gear;
+            if (b.Grounded) b.ChuteOpen = false;
 
             int guard = 0;
             while (Terrain.CircleHits(b.Pos, R) && guard++ < 24) b.Pos.y += 1f;
@@ -1195,6 +1357,13 @@ namespace Clunks
             else
             {
                 b.Vel.y -= Defs.Gravity * dt;
+                // Fallschirm: öffnet sich bei schnellem Fall und bremst sanft ab
+                if (gear == GearId.Parachute && b.Vel.y < -ParachuteOpen) b.ChuteOpen = true;
+                if (b.ChuteOpen && b.Vel.y < 0f)
+                {
+                    b.Vel.y = Mathf.MoveTowards(b.Vel.y, -ParachuteSink, 900f * dt);
+                    b.Vel.x *= 1f - dt * 0.8f;
+                }
                 if (b.Vel.sqrMagnitude > 1400f * 1400f) b.Vel = b.Vel.normalized * 1400f;
                 float dist = b.Vel.magnitude * dt;
                 int steps = Mathf.Clamp(Mathf.CeilToInt(dist), 1, 60);

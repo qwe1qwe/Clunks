@@ -144,6 +144,7 @@ namespace Clunks
     {
         public string size = "Mittel";    // Klein, Mittel, Groß, Riesig
         public string style = "Zufall";   // Zufall, Hügel, Inseln, Höhle, Canyon
+        public string theme = "Zufall";   // Welt/Optik: Zufall, Schrottplatz, Rostwüste, Eisfabrik, Dschungelruine, Gießerei, Neonstadt
         public float hills = 1f;          // Hügeligkeit
         public float height = 1f;         // Grundhöhe des Geländes
         public float caves = 1f;          // Anzahl Höhlen
@@ -213,8 +214,12 @@ namespace Clunks
                     case WeaponId.ScrapRain: m.damage = 28; m.radius = 24; m.speed = 220; break;
                     case WeaponId.Girder: m.radius = 72; break;
                     case WeaponId.Jetpack: m.fuse = 4; break;
-                    case WeaponId.Torch: m.damage = 12; m.radius = 11; m.speed = 48; m.fuse = 2.5f; break;
+                    case WeaponId.Torch: m.damage = 20; m.radius = 11; m.speed = 48; m.fuse = 2.5f; break;
                     case WeaponId.Repair: m.damage = 35; break;
+                    case WeaponId.Grapple: m.radius = 340; m.speed = 420; break;            // Reichweite, Zuggeschwindigkeit
+                    case WeaponId.Drill: m.damage = 25; m.radius = 10; m.speed = 70; m.fuse = 2f; break;
+                    case WeaponId.Teleport: m.radius = 0; break;
+                    case WeaponId.Blower: m.damage = 4; m.radius = 170; m.speed = 520; break;  // Reichweite, Stoßkraft
                 }
                 a[i] = m;
             }
@@ -242,6 +247,7 @@ namespace Clunks
             if (map == null) map = new MapMod();
             if (SizeIndex(map.size) < 0) map.size = "Mittel";
             if (StyleIndex(map.style) < 0) map.style = "Zufall";
+            if (Themes.NameIndex(map.theme) < 0) map.theme = "Zufall";
             map.hills = Mathf.Clamp(map.hills, 0f, 3f);
             map.height = Mathf.Clamp(map.height, 0.3f, 1.8f);
             map.caves = Mathf.Clamp(map.caves, 0f, 5f);

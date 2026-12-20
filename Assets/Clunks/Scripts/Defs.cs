@@ -5,10 +5,11 @@ namespace Clunks
     public enum WeaponId : byte
     {
         Rivet = 0, Grenade = 1, MagnetBomb = 2, Mine = 3, Barrel = 4, Shotgun = 5, Tesla = 6,
-        Hammer = 7, ScrapRain = 8, Girder = 9, Jetpack = 10, Torch = 11, Repair = 12
+        Hammer = 7, ScrapRain = 8, Girder = 9, Jetpack = 10, Torch = 11, Repair = 12,
+        Grapple = 13, Drill = 14, Teleport = 15, Blower = 16
     }
 
-    public enum GearId : byte { Armor = 0, Springs = 1, MagBoots = 2, Scavenger = 3, Turbo = 4, Reactive = 5, Floaters = 6, Engineer = 7 }
+    public enum GearId : byte { Armor = 0, Springs = 1, MagBoots = 2, Scavenger = 3, Turbo = 4, Reactive = 5, Floaters = 6, Engineer = 7, Parachute = 8, SelfRepair = 9, Vengeance = 10 }
     public enum Phase : byte { Turn = 0, Retreat = 1, Settle = 2, GameOver = 3 }
 
     public sealed class WeaponDef
@@ -68,6 +69,7 @@ namespace Clunks
         public const float GirderRange = 260f;
         public static float JetFuel = 4f;
         public static float TorchTime = 2.5f;
+        public static float DrillTime = 2f;
 
         /// <summary>Aktives Regelwerk (Mod).</summary>
         static ModConfig cfg;
@@ -95,6 +97,7 @@ namespace Clunks
             GirderLen = c.W(WeaponId.Girder).radius;
             JetFuel = c.W(WeaponId.Jetpack).fuse;
             TorchTime = c.W(WeaponId.Torch).fuse;
+            DrillTime = c.W(WeaponId.Drill).fuse;
         }
 
         public const int MaxTeams = 6;
@@ -126,9 +129,17 @@ namespace Clunks
             new WeaponDef(WeaponId.Jetpack, "Raketenrucksack", "Jetpack",
                 "Shift halten = Schub, A/D lenken, Leertaste = aus. Zug geht weiter.", 2, false, false, false),
             new WeaponDef(WeaponId.Torch, "Schneidbrenner", "Brenner",
-                "Frisst sich 2,5 s in Zielrichtung durchs Gelände. Zug geht weiter.", 2, false, true, false),
+                "Frisst sich 2,5 s in Zielrichtung durchs Gelände und verbrennt Figuren im Weg. Zug geht weiter.", 2, false, true, false),
             new WeaponDef(WeaponId.Repair, "Reparaturkit", "Repair",
                 "Repariert 35 HP und beendet den Zug.", 1, false, false),
+            new WeaponDef(WeaponId.Grapple, "Seilwinde", "Seil",
+                "Haken ins Gelände schießen – die Winde zieht dich hin. Zug geht weiter.", 3, false, true, false),
+            new WeaponDef(WeaponId.Drill, "Bohrer", "Bohrer",
+                "Bohrt sich senkrecht nach unten durch alles – auch durch Figuren. Zug geht weiter.", 2, false, false, false),
+            new WeaponDef(WeaponId.Teleport, "Teleporter", "Teleport",
+                "Ziel wählen und hinbeamen – solange dort Platz ist. Zug geht weiter.", 1, false, false, false),
+            new WeaponDef(WeaponId.Blower, "Druckluftgebläse", "Gebläse",
+                "Bläst Figuren, Minen und Fässer kegelförmig weg – kaum Schaden, aber ab in die Säure!", 2, false, true),
         };
 
         public static readonly GearDef[] Gears =
@@ -141,6 +152,9 @@ namespace Clunks
             new GearDef(GearId.Reactive, "Reaktivpanzer", "Explosionen machen 25 % weniger Schaden."),
             new GearDef(GearId.Floaters, "Schwimmbojen", "Jeder Bot überlebt einmal die Säure (rausgeschleudert, −25 HP)."),
             new GearDef(GearId.Engineer, "Ingenieur", "+2 Stahlträger und 50 % mehr Jetpack-Treibstoff."),
+            new GearDef(GearId.Parachute, "Fallschirm", "Öffnet sich bei schnellem Fall: sanft landen, kein Fallschaden."),
+            new GearDef(GearId.SelfRepair, "Selbstreparatur", "Zu Beginn jedes eigenen Zugs +8 HP für alle Figuren des Teams."),
+            new GearDef(GearId.Vengeance, "Rachesprengsatz", "Zerstörte Figuren explodieren doppelt so heftig."),
         };
 
         public static readonly Color32[] TeamColors =
@@ -229,6 +243,14 @@ namespace Clunks
                         return fire + " = Blitz auf den nächsten Gegner (max. Reichweite beachten).";
                     case WeaponId.Shotgun:
                         return aim + " zielen, " + fire + " = sofort schießen.";
+                    case WeaponId.Grapple:
+                        return aim + " = Richtung, " + fire + " = Haken schießen. Trifft er Gelände, zieht dich die Winde hin. " + (touch ? "Springen" : "Leertaste") + " = loslassen.";
+                    case WeaponId.Drill:
+                        return fire + " = bohren. Geht ca. 2 s senkrecht nach unten, Figuren darunter nehmen Schaden.";
+                    case WeaponId.Teleport:
+                        return (touch ? "In die Welt tippen" : "Maus oder WASD") + " = Ziel, " + (touch ? "BEAMEN" : "Shift/Klick") + ". Rot = kein Platz.";
+                    case WeaponId.Blower:
+                        return aim + " zielen, " + fire + " = Druckluftstoß (Reichweite ca. 10 Figuren).";
                 }
             }
             string s = d.Charged
@@ -257,7 +279,7 @@ namespace Clunks
         public static float JumpMul(GearId g) => g == GearId.Springs ? 1.18f : 1f; // ~40 % mehr Sprunghöhe
         public static float KnockMul(GearId g) => (g == GearId.MagBoots ? 0.4f : 1f) * Cfg.knockback;
         public static float BlastMul(GearId g) => g == GearId.Reactive ? 0.75f : 1f;
-        public static bool NoFallDamage(GearId g) => g == GearId.Springs;
+        public static bool NoFallDamage(GearId g) => g == GearId.Springs || g == GearId.Parachute;
         public static float Retreat(GearId g) => RetreatTime + (g == GearId.Turbo ? 3f : 0f);
         public static float JetFuelFor(GearId g) => JetFuel * (g == GearId.Engineer ? 1.5f : 1f);
 
@@ -286,5 +308,14 @@ namespace Clunks
         }
 
         public static Vector3 ToWorld(Vector2 px) => new Vector3(px.x / PPU, px.y / PPU, 0f);
+
+        /// <summary>Passt eine Figur an diese Stelle (Teleporter)? Host und Clients nutzen dieselbe Prüfung.</summary>
+        public static bool TeleportFits(ScrapTerrain t, int acidLevel, Vector2 p)
+        {
+            if (t == null) return false;
+            if (p.x < 12f || p.x > MapW - 12f || p.y > MapH + 150f) return false;
+            if (p.y < acidLevel + BotRadius + 6f) return false;
+            return !t.CircleHits(p, BotRadius + 1.5f);
+        }
     }
 }

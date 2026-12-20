@@ -61,11 +61,15 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Hydraulikhammer** (∞): Nahkampf mit riesigem Rückstoß.
 - **Kran-Schrottregen** (1×): Ziel direkt wählen. 5 Bomben fliegen schräg von links oder rechts ein, der Wind versetzt sie leicht.
 - **Reparaturkit** (1×): repariert 35 HP.
+- **Druckluftgebläse** (2×): bläst Figuren, Minen und Fässer kegelförmig weg. Kaum Schaden, aber ideal, um Gegner in die Säure zu pusten.
 
 **Werkzeuge** (beenden den Zug nicht)
 - **Stahlträger** (3×): ein Träger in 15°-Schritten. Er ist Brücke, Deckung und Treppe nach oben in einem.
 - **Raketenrucksack** (2×): ca. 4 s Flugzeit.
-- **Schneidbrenner** (2×): frisst sich 2,5 s in Zielrichtung durchs Gelände.
+- **Schneidbrenner** (2×): frisst sich 2,5 s in Zielrichtung durchs Gelände. Figuren im Weg nehmen Schaden und werden weggeschleudert.
+- **Seilwinde** (3×): Haken ins Gelände schießen, die Winde zieht dich hin. Leertaste lässt los.
+- **Bohrer** (2×): bohrt sich ca. 2 s senkrecht nach unten, auch durch Figuren darunter.
+- **Teleporter** (1×): Ziel wie beim Kran wählen und hinbeamen, solange dort Platz ist (grüner Ring).
 
 **Ausrüstung** (pro Team in der Lobby wählbar)
 - **Panzerplatten**: 130 HP, aber langsamer.
@@ -76,6 +80,9 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Reaktivpanzer**: 25 % weniger Explosionsschaden.
 - **Schwimmbojen**: Jeder Bot überlebt einmal die Säure, wird rausgeschleudert und verliert 25 HP.
 - **Ingenieur**: +2 Stahlträger, 50 % mehr Jetpack-Treibstoff.
+- **Fallschirm**: öffnet sich bei schnellem Fall. Sanft landen, kein Fallschaden.
+- **Selbstreparatur**: zu Beginn jedes eigenen Zugs +8 HP für alle Figuren des Teams.
+- **Rachesprengsatz**: zerstörte Figuren explodieren doppelt so heftig.
 
 **Karten** (jede Partie neu generiert)
 - **Hügel**: klassische Schrotthügel mit Höhlen, Autowracks und Trägern.
@@ -84,8 +91,17 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Canyon**: Terrassen, tiefe Schluchten und hohe Türme.
 - Der Host wählt in der Lobby eine Karte oder *Zufall*.
 
+**Welten** (Optik, unabhängig von der Kartenform)
+- **Schrottplatz**: Schrottblöcke, Kräne, Abendhimmel, grüne Säure.
+- **Rostwüste**: Sandsteinschichten, Dünen und Ruinen, gleißende Sonne.
+- **Eisfabrik**: Eisschollen mit Rissen, Schnee, kalte Nacht, Kühlmittel statt Säure.
+- **Dschungelruine**: Erde, Steine, Moos und Wurzeln, Bäume und Tempel, violetter Giftschlamm.
+- **Gießerei**: Basalt mit glühenden Adern, Vulkane, roter Himmel, Lava.
+- **Neonstadt**: Betonblöcke mit Fenstern und Leuchtstreifen, Skyline, Giftbrühe.
+- Der Host wählt in der Lobby unter *Welt* eine davon oder *Zufall*.
+
 **Host-Einstellungen** in der Lobby:
-- Tab *Regeln*: Figuren pro Team (1–6), Leben pro Figur (1, 25, 50, 100, 150, 200), Zugzeit und Sudden Death (nach Runde X). Dazu der Säure-Anstieg, die Karte, die Kartengröße (Klein, Mittel, Groß, Riesig), Wind und Schaden.
+- Tab *Regeln*: Figuren pro Team (1–6), Leben pro Figur (1, 25, 50, 100, 150, 200), Zugzeit und Sudden Death (nach Runde X). Dazu der Säure-Anstieg, die Welt, die Karte, die Kartengröße (Klein, Mittel, Groß, Riesig), Wind und Schaden.
 - Tab *Waffen & Ausrüstung*: Munition jeder Waffe (aus, 1–9, ∞) und welche Ausrüstungen erlaubt sind.
 - Tab *Mod (JSON)*: siehe unten.
 
@@ -147,7 +163,7 @@ Alle eingebauten Waffen haben eigene Symbole. Die aktive Figur hält immer die g
 
 Mods bestehen aus **einzelnen JSON-Abschnitten**, nicht aus einem großen JSON. In der Lobby im Tab **Mod (JSON)** steht links die Liste der Abschnitte, rechts bearbeitest du den ausgewählten:
 - **Regeln**: Name der Mod, Schwerkraft, Laufgeschwindigkeit, Sprungkraft, Fallschaden, Schaden, Rückstoß, Wind, Rückzugszeit, Leben, Zugzeit, Figuren und Sudden Death.
-- **Karte**: Größe, Stil, Hügeligkeit, Grundhöhe sowie die Anzahl der Höhlen, Wracks, Träger und Türme. Dazu Säure-Start und -Anstieg.
+- **Karte**: Größe, Stil, Welt (`theme`), Hügeligkeit, Grundhöhe sowie die Anzahl der Höhlen, Wracks, Träger und Türme. Dazu Säure-Start und -Anstieg.
 - **Ausrüstung**: welche Ausrüstungen erlaubt sind.
 - **Waffe: …**: ein Abschnitt je eingebauter Waffe mit `ammo`, `damage`, `radius`, `speed` und `fuse`. Was die Werte je Waffe bedeuten, steht in `ModConfig.cs`.
 - **Eigene: …**: ein Abschnitt je eigener Waffe, also das, was die Werkstatt erzeugt, inklusive Pixel-Icon.
@@ -172,7 +188,9 @@ Werte, die in einem Abschnitt fehlen, bleiben unverändert. Zu große Werte werd
 
 Im Browser gibt es **Online per Code** (Relay über WebSockets) und **Hot-Seat**. Browser-Spieler und PC-Spieler können gemeinsam in einer Online-Partie spielen.
 
-Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffnet die Spielseite mit `?join=CODE`, Mitspieler treten damit direkt bei. Die Seite nutzt die eigene Vorlage `Assets/WebGLTemplates/Clunks` (Vollbild, dunkelgrauer Hintergrund, Vollbild-Knopf).
+Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffnet die Spielseite mit `?join=CODE`, Mitspieler treten damit direkt bei. Wer zum ersten Mal kommt, bekommt einen kleinen Dialog mit Namensfeld, „Beitreten“ und „Abbrechen“.
+
+**Streamer-freundlich:** Der Online-Code ist in der Lobby verdeckt und lässt sich per Klick auf „Zeigen“ einblenden. Kopieren geht auch verdeckt. Wer per Link beitritt, bei dem verschwindet `?join=…` sofort aus der Adresszeile, und auch beim Verbinden wird der Code nirgends angezeigt. Die Seite nutzt die eigene Vorlage `Assets/WebGLTemplates/Clunks` (Vollbild, dunkelgrauer Hintergrund, Vollbild-Knopf).
 
 ## Ton
 

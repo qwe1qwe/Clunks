@@ -28,9 +28,13 @@ namespace Clunks
 
         readonly Transform[] motes;
         readonly Vector3[] moteSeed;
+        readonly bool[] moteEmber;
+        readonly SpriteRenderer sunGlow, sunDisc;
+        readonly Camera cam;
 
         public Backdrop(Camera cam)
         {
+            this.cam = cam;
             root = new GameObject("Backdrop");
             Object.DontDestroyOnLoad(root);
 
@@ -46,6 +50,7 @@ namespace Clunks
             sunGo.transform.SetParent(root.transform, false);
             sun = sunGo.transform;
             var glow = sunGo.AddComponent<SpriteRenderer>();
+            sunGlow = glow;
             glow.sprite = ProcTex.SoftCircle;
             glow.color = new Color(1f, 0.7f, 0.45f, 0.35f);
             glow.sortingOrder = -995;
@@ -54,6 +59,7 @@ namespace Clunks
             disc.transform.SetParent(sun, false);
             disc.transform.localScale = Vector3.one * 0.32f;
             var dsr = disc.AddComponent<SpriteRenderer>();
+            sunDisc = dsr;
             dsr.sprite = ProcTex.Circle;
             dsr.color = new Color(1f, 0.86f, 0.6f, 0.95f);
             dsr.sortingOrder = -994;
@@ -69,6 +75,7 @@ namespace Clunks
             // Staub/Glühwürmchen in der Tiefe
             motes = new Transform[40];
             moteSeed = new Vector3[motes.Length];
+            moteEmber = new bool[motes.Length];
             for (int i = 0; i < motes.Length; i++)
             {
                 var m = new GameObject("Mote");
@@ -76,6 +83,7 @@ namespace Clunks
                 var sr = m.AddComponent<SpriteRenderer>();
                 sr.sprite = ProcTex.SoftCircle;
                 bool ember = Random.value < 0.35f;
+                moteEmber[i] = ember;
                 sr.color = ember ? new Color(1f, 0.6f, 0.25f, 0.5f) : new Color(1f, 0.9f, 0.8f, 0.18f);
                 sr.sortingOrder = -650;
                 m.transform.localScale = Vector3.one * Random.Range(0.12f, 0.3f);
@@ -84,11 +92,49 @@ namespace Clunks
             }
         }
 
-        void AddLayer(int seed, float f, float baseY, float scale, Color tint, int order)
+        /// <summary>Hintergrund auf eine Welt umstellen (Himmel, Sonne, Silhouetten, Flüssigkeit, Staub).</summary>
+        public void ApplyTheme(Theme t)
+        {
+            sky.sprite = ProcTex.SkyFor(t);
+            sunGlow.color = t.SunGlow;
+            sunDisc.color = t.Sun;
+            sun.localScale = Vector3.one * t.SunSize;
+            if (cam != null) cam.backgroundColor = t.Background;
+
+            foreach (var l in layers) Object.Destroy(l.T.gameObject);
+            layers.Clear();
+            AddLayer(11, 0.86f, -8.5f, 1.25f, t.L1, -900, t.Skyline);
+            AddLayer(23, 0.70f, -7.5f, 1.0f, t.L2, -800, t.Skyline);
+            AddLayer(37, 0.50f, -5.0f, 0.85f, t.L3, -700, t.Skyline);
+
+            Color deep = (Color)t.LiqDeep;
+            TintAcid(acidBack, acidBackBody, t, new Color(0.62f, 0.62f, 0.62f, 1f), deep);
+            TintAcid(acidFront, acidFrontBody, t, new Color(1f, 1f, 1f, 0.88f), deep);
+
+            for (int i = 0; i < motes.Length; i++)
+                motes[i].GetComponent<SpriteRenderer>().color = moteEmber[i] ? t.MoteA : t.MoteB;
+        }
+
+        static void TintAcid(Transform waves, Transform body, Theme t, Color tint, Color deep)
+        {
+            var wave = ProcTex.LiquidWave(t);
+            foreach (Transform c in waves)
+            {
+                if (c == body) continue;
+                var sr = c.GetComponent<SpriteRenderer>();
+                if (sr == null) continue;
+                sr.sprite = wave;
+                sr.color = tint;
+            }
+            var bsr = body.GetComponent<SpriteRenderer>();
+            bsr.color = new Color(deep.r * tint.r, deep.g * tint.g, deep.b * tint.b, 0.92f * tint.a);
+        }
+
+        void AddLayer(int seed, float f, float baseY, float scale, Color tint, int order, int kind = 0)
         {
             var go = new GameObject("Layer" + seed);
             go.transform.SetParent(root.transform, false);
-            var sprite = ProcTex.Silhouette(seed);
+            var sprite = ProcTex.Silhouette(seed, kind);
             float tileW = sprite.bounds.size.x * scale;
             for (int k = -3; k <= 6; k++)
             {
