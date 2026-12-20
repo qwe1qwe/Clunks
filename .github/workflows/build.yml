@@ -1,5 +1,6 @@
 # Baut Clunks für alle Plattformen, signiert die Builds, erstellt ein Docker-Image (Browser-Version)
-# und veröffentlicht bei Tags (v1.2.3) ein GitHub-Release.
+# und veröffentlicht ein GitHub-Release: bei Tags (v1.2.3) als normales Release,
+# bei manuellen Läufen als Vorabversion v0.0.<Laufnummer>.
 #
 # Benötigte Secrets (siehe README → "Automatische Builds"):
 #   UNITY_EMAIL, UNITY_PASSWORD   – Unity-Konto (Personal reicht, 2FA muss aus sein)
@@ -347,11 +348,12 @@ jobs:
 
   release:
     name: GitHub-Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Tag v1.2.3 → normales Release; manueller Lauf → Vorabversion v0.0.<Lauf>
     needs: [version, build, sign-windows, sign-macos, docker]
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.version.outputs.version }}
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
       GPG_PASS: ${{ secrets.GPG_PASSPHRASE }}
     steps:
@@ -378,7 +380,11 @@ jobs:
           ls -la
       - uses: softprops/action-gh-release@v2
         with:
-          name: Clunks ${{ env.V }}
+          tag_name: v${{ env.V }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ env.IS_TAG != 'true' }}
+          make_latest: ${{ env.IS_TAG == 'true' }}
+          name: Clunks ${{ env.V }}${{ env.IS_TAG != 'true' && ' (Testbuild)' || '' }}
           files: dist/*
           generate_release_notes: true
           body: |
