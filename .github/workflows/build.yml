@@ -64,6 +64,8 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
       T: ${{ matrix.targetPlatform }}
+      # Eigener, frischer Paket-Cache statt des globalen im Benutzerprofil
+      UPM_CACHE_ROOT: ${{ github.workspace }}\..\upm-cache
     defaults:
       run:
         shell: pwsh
@@ -138,7 +140,7 @@ jobs:
       - name: Paket-Cache leeren (nach Fehlschlag)
         if: steps.unity1.outcome == 'failure'
         run: |
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\Unity\cache\upm", "Library\PackageCache", "Temp"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:UPM_CACHE_ROOT", "$env:LOCALAPPDATA\Unity\cache", "Library\PackageCache", "Temp"
           Write-Host "Paket-Cache geleert, zweiter Versuch folgt."
 
       - name: Unity-Build (zweiter Versuch)
