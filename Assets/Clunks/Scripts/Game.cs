@@ -50,7 +50,7 @@ namespace Clunks
         readonly HashSet<int> seenProj = new HashSet<int>();
         readonly List<int> projTmp = new List<int>();
         bool audioPrevGrounded = true;
-        int audioPrevBot = -1, lastTickSec = -1;
+        int audioPrevBot = -1, lastTickSec = -1, lastCountSec = -1;
         Phase audioPrevPhase = Phase.Turn;
         string banner = "";
         Color bannerCol = Color.white;
@@ -95,7 +95,10 @@ namespace Clunks
         bool rmbDrag, rmbWasHeld;
         HudBtn[] bWeap;
         Rect teamPanel;
+        Rect miniRect;
+        bool miniVisible;
         float TeamRowH => World != null && World.Teams.Count > 8 ? 22f : 34f;   // bei vielen Teams kompakter
+        float TeamRowHeight(TeamState t) => TeamRowH + (t.MemberNames.Count > 1 ? 15f : 0f);
 
         float sc = 1f;
         const float VH = 720f;
@@ -480,6 +483,18 @@ namespace Clunks
             Vector2? at = a != null ? (Vector2?)Defs.ToWorld(a.Pos) : null;
             Sfx.SetLoops(w.JetActive || w.ReelActive, w.TorchTime > 0f && w.Phase == Phase.Turn, w.AcidRising, at);
 
+            // 3-2-1 vor dem Zug
+            if (w.Phase == Phase.Turn && w.Countdown > 0f)
+            {
+                int cs = Mathf.CeilToInt(w.Countdown);
+                if (cs != lastCountSec) { lastCountSec = cs; Sfx.Play(Snd.Tick, null, 0.7f, 0.8f); }
+            }
+            else if (lastCountSec != -1)
+            {
+                if (w.Phase == Phase.Turn) Sfx.Play(Snd.Chime, null, 0.5f, 1.3f);   // los!
+                lastCountSec = -1;
+            }
+
             // Countdown in den letzten 5 Sekunden des eigenen Zugs
             if (w.Phase == Phase.Turn && IsMyTurn() && !w.HasFired && w.Timer <= 5f && w.Timer > 0f)
             {
@@ -793,6 +808,7 @@ namespace Clunks
             if (paused) return true;
             if (World != null && World.Phase == Phase.GameOver) return true;
             if (teamPanel.Contains(v)) return true;
+            if (miniVisible && miniRect.Contains(v)) return true;
             if (bMenu.Visible && bMenu.R.Contains(v)) return true;
             HudBtn[] all = { bLeft, bRight, bUp, bDown, bFire, bJump, bWeapons };
             foreach (var b in all) if (b.Visible && b.R.Contains(v)) return true;
@@ -845,8 +861,15 @@ namespace Clunks
                 b.Visible = weapVis;
             }
 
+            // Minikarte unten links (mit Touch über den Lauf-Knöpfen); weg, solange die Waffenleiste offen ist
+            float mw = 210f, mh = Mathf.Clamp(mw * Defs.MapH / Mathf.Max(1f, Defs.MapW), 50f, 120f);
+            miniRect = new Rect(12f, touchUi ? VH - 150f - mh - 14f : VH - mh - 40f, mw, mh);
+            miniVisible = !weapVis;
+
             int teams = w.Teams.Count;
-            teamPanel = new Rect(10, 10, 250, 14 + teams * TeamRowH);
+            float ph = 14f;
+            foreach (var t in w.Teams) ph += TeamRowHeight(t);
+            teamPanel = new Rect(10, 10, 250, ph);
         }
 
         void UpdateButtons()
@@ -934,7 +957,7 @@ namespace Clunks
             }
 
             bool my = IsMyTurn();
-            bool act = my && !paused;
+            bool act = my && !paused && w.Countdown <= 0f;
             var a = w.Active;
             int move = 0, aim = 0, weap = -1, rotate = 0;
             wheelUsed = false;
@@ -1231,6 +1254,18 @@ namespace Clunks
                 float aspect = Mathf.Max(0.5f, rig.Cam.aspect);
                 rig.Follow(new Vector2(mw * 0.5f, mh * 0.5f + 2f));
                 rig.OverrideSize = Mathf.Max(mh * 0.5f + 5f, mw * 0.5f / aspect + 2f);
+                return;
+            }
+            if (w.Phase == Phase.Turn && w.Countdown > 0f && w.ActiveBot >= 0)
+            {
+                // 3-2-1: kurz die neue Kiste zeigen (falls eine fällt), sonst auf die Figur zoomen
+                rig.ReleaseManual();
+                if (Time.time < focusUntil) rig.Follow(focusPos);
+                else
+                {
+                    rig.Follow(Defs.ToWorld(view.BotRenderPos(w.ActiveBot)) + new Vector3(0f, 1f, 0f));
+                    rig.OverrideSize = 8.5f;
+                }
                 return;
             }
             Vector2? f = view.ProjFollow;

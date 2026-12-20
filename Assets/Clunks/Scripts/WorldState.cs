@@ -20,6 +20,7 @@ namespace Clunks
         public List<ulong> MemberIds = new List<ulong>();
         public List<string> MemberNames = new List<string>();
         public byte CurMember;        // wer gerade steuert (Index in MemberIds)
+        public byte NextMember;       // wer beim nächsten Zug des Teams dran ist
         public byte[] Look = new byte[5];   // Robo-Werkstatt: Kopf, Augen, Hut, Antenne, Aufkleber
         public int LobbyPoints, LobbyWins;  // Summe über die Matches dieser Lobby
 
@@ -104,6 +105,7 @@ namespace Clunks
 
         public Phase Phase = Phase.Settle;
         public float Timer;
+        public float Countdown;          // 3-2-1 vor dem Zug (Kamera zoomt schon auf die Figur)
         public int ActiveBot = -1;
         public float Wind;
         public WeaponId Weapon;
@@ -269,6 +271,7 @@ namespace Clunks
         {
             w.Write((byte)Phase);
             w.Write(Timer);
+            w.Write(Countdown);
             w.Write((short)ActiveBot);
             w.Write(Wind);
             w.Write((byte)Weapon);
@@ -297,6 +300,7 @@ namespace Clunks
             {
                 w.Write(t.Connected);
                 w.Write(t.CurMember);
+                w.Write(t.NextMember);
                 for (int i = 0; i < t.Ammo.Length; i++) w.Write((sbyte)Mathf.Clamp(t.Ammo[i], -1, 99));
             }
             foreach (var b in Bots)
@@ -331,6 +335,7 @@ namespace Clunks
         {
             Phase = (Phase)r.ReadByte();
             Timer = r.ReadSingle();
+            Countdown = r.ReadSingle();
             ActiveBot = r.ReadInt16();
             Wind = r.ReadSingle();
             Weapon = (WeaponId)r.ReadByte();
@@ -359,6 +364,7 @@ namespace Clunks
             {
                 t.Connected = r.ReadBoolean();
                 t.CurMember = r.ReadByte();
+                t.NextMember = r.ReadByte();
                 for (int i = 0; i < t.Ammo.Length; i++) t.Ammo[i] = r.ReadSByte();
             }
             foreach (var b in Bots)

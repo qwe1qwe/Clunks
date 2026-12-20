@@ -493,8 +493,16 @@ namespace Clunks
             var a = w.Active;
             bool control = a != null && a.Alive && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat);
 
+            // 3-2-1 vor dem Zug: Figur steht still, Zeit läuft noch nicht
+            bool counting = w.Phase == Phase.Turn && w.Countdown > 0f;
+            if (counting)
+            {
+                w.Countdown = Mathf.Max(0f, w.Countdown - dt);
+                control = false;
+            }
+
             bool guided = GuidedActive();
-            if ((w.Phase == Phase.Turn || w.Phase == Phase.Retreat) && !guided) w.Timer -= dt;
+            if ((w.Phase == Phase.Turn || w.Phase == Phase.Retreat) && !guided && !counting) w.Timer -= dt;
 
             // Zielen
             if (control && w.Phase == Phase.Turn && !w.HasFired)
@@ -572,6 +580,7 @@ namespace Clunks
         }
 
         static bool Lingering(ProjState p) =>
+            Defs.IsCrate(p.Kind) ||   // Kisten blockieren den Zugwechsel nie (auch nicht, wenn sie noch schweben)
             (p.Kind == WeaponId.Mine || p.Kind == WeaponId.Barrel
              || (Defs.IsCustom((int)p.Kind) && !p.Frag && Defs.Custom((int)p.Kind).behavior == "Mine"))
             && p.Resting && !p.Triggered;
@@ -604,7 +613,7 @@ namespace Clunks
                 foreach (var b in w.Bots)
                     if (b.Alive && !b.Sunk && !b.Grounded) { busy = true; break; }
 
-            if (busy && settleT < 12f) return;
+            if (busy && settleT < 7f) return;
             if (settleT < 1.2f) return; // Zeit, um die Explosion zu sehen
 
             // Zerstörte Figuren explodieren nacheinander – jede erst, wenn die Kamera bei ihr ist
@@ -702,6 +711,7 @@ namespace Clunks
                     {
                         nextTeam.CurMember = (byte)idx;
                         nextTeam.MemberTurns = idx + 1;
+                        nextTeam.NextMember = (byte)((idx + 1) % mc);
                         break;
                     }
                 }
@@ -724,6 +734,7 @@ namespace Clunks
             w.ActiveBot = next.Id;
             w.Phase = Phase.Turn;
             w.Timer = w.TurnTime;
+            w.Countdown = Defs.TurnCountdown;
             w.HasFired = false;
             w.Charging = false;
             w.Charge = 0f;
@@ -756,7 +767,7 @@ namespace Clunks
         {
             var w = World;
             var a = w.Active;
-            if (a == null || !a.Alive || w.Charging || w.TorchTime > 0f) return;
+            if (a == null || !a.Alive || w.Charging || w.TorchTime > 0f || w.Countdown > 0f) return;
             if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return;
             if (w.JetActive) { EndJet(); return; }
             if (w.ReelActive) { EndReel(); return; }

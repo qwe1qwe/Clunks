@@ -208,6 +208,12 @@ Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffn
   - Explosionen zerstören Kisten.
   - Chance und Heilung stehen im Abschnitt *Regeln* (`crateChance`, `crateHeal`).
 
+## Ablauf und Übersicht
+
+- **3-2-1 vor jedem Zug:** Die Kamera zoomt schon auf die Figur, die gleich dran ist. Erst nach dem Countdown läuft die Zugzeit und man kann steuern. Fällt gerade eine Kiste, wird sie vorher kurz gezeigt.
+- **Gemeinsame Teams im HUD:** Unter dem Team stehen alle Spieler in Zugreihenfolge, „dran: Anna > Ben“ bzw. „als Nächstes: Ben > Anna“.
+- **Minikarte** unten links: Gelände, Flüssigkeit, Kisten, alle Figuren als farbige Pins (die aktive blinkt) und der aktuelle Bildausschnitt. Klicken oder Tippen schwenkt die Kamera dorthin. Solange die Waffenleiste offen ist, wird sie ausgeblendet.
+
 ## Robo-Werkstatt
 
 Im Lobby-Tab *Teams* öffnet **Robo-Werkstatt** beim eigenen Team einen Baukasten mit Vorschau. Aus fertigen Teilen setzt du das Aussehen aller deiner Figuren zusammen:

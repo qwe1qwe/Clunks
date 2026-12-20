@@ -14,6 +14,7 @@ namespace Clunks
     {
         public readonly int W, H;
         public readonly byte[] Mask;
+        public int Version;   // zählt jede Geländeänderung (z. B. für die Minikarte)
 
         const int Tile = 256;
         bool visual;
@@ -335,6 +336,7 @@ namespace Clunks
         public void Carve(int cx, int cy, int r, bool cutSteel = false)
         {
             if (r <= 0) return;
+            Version++;
             int r2 = r * r;
             int rm = r * 6 / 10, rm2 = rm * rm;     // Stahl wird nur im inneren Bereich zerstört
             int rs = r + 5, rs2 = rs * rs;          // Brandspuren-Ring
@@ -367,6 +369,7 @@ namespace Clunks
         /// <summary>Stahlträger einsetzen – rein ganzzahlig über die Winkeltabelle, daher überall identisch.</summary>
         public void Build(int cx, int cy, int angIdx)
         {
+            Version++;
             int i0 = ((angIdx % 12) + 12) % 12;
             int c = Defs.Cos1024[i0], s = Defs.Sin1024[i0];
             int halfL = Defs.GirderLen / 2, halfT = Defs.GirderThick / 2;

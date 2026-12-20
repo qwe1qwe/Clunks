@@ -101,6 +101,7 @@ namespace Clunks
         }
 
         public const int MaxTeams = 16;
+        public const float TurnCountdown = 3f;    // Sekunden „3-2-1“ vor jedem Zug
 
         // Kisten (keine Waffen, nutzen aber die Geschoss-Liste)
         public const WeaponId CrateWeapon = (WeaponId)250;

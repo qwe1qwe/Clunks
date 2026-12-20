@@ -495,7 +495,121 @@ namespace Clunks
 
         // ---------------- Robo-Werkstatt ----------------
 
+        // ---------------- Minikarte ----------------
+
+        Texture2D miniTex;
+        int miniVer = -1;
+        float miniNext;
+        ScrapTerrain miniTerrain;
+
+        void DrawMinimap(WorldState w)
+        {
+            var t = Terrain;
+            if (t == null) return;
+            // Gelände-Bild nur neu berechnen, wenn sich etwas geändert hat (höchstens 3x pro Sekunde)
+            if (miniTex == null || miniTerrain != t || (miniVer != t.Version && Time.unscaledTime >= miniNext))
+            {
+                const int tw = 210;
+                int th = Mathf.Clamp(Mathf.RoundToInt(tw * (float)t.H / t.W), 40, 140);
+                if (miniTex == null || miniTex.width != tw || miniTex.height != th)
+                {
+                    miniTex = new Texture2D(tw, th, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                }
+                var th0 = Themes.Current;
+                Color32 ground = th0.Mat[0], top = th0.Top, steel = th0.Steel;
+                var px = new Color32[tw * th];
+                for (int y = 0; y < th; y++)
+                {
+                    int sy = Mathf.Min(t.H - 1, (int)((y + 0.5f) * t.H / th));
+                    int syUp = Mathf.Min(t.H - 1, (int)((y + 1.5f) * t.H / th));
+                    for (int x = 0; x < tw; x++)
+                    {
+                        int sx = Mathf.Min(t.W - 1, (int)((x + 0.5f) * t.W / tw));
+                        byte m = t.Mask[sy * t.W + sx];
+                        if (m == 0) { px[y * tw + x] = new Color32(0, 0, 0, 0); continue; }
+                        bool surface = y == th - 1 || t.Mask[syUp * t.W + sx] == 0;
+                        px[y * tw + x] = surface ? top : m == 2 ? steel : ground;
+                    }
+                }
+                miniTex.SetPixels32(px);
+                miniTex.Apply(false);
+                miniVer = t.Version;
+                miniTerrain = t;
+                miniNext = Time.unscaledTime + 0.33f;
+            }
+
+            Rect r = miniRect;
+            var old = GUI.color;
+            GUI.Box(R(r.x - 4, r.y - 4, r.width + 8, r.height + 8), GUIContent.none, sPanel);
+            GUI.color = new Color(1f, 1f, 1f, 0.95f);
+            GUI.DrawTexture(R(r), miniTex);
+
+            float sx2 = r.width / Defs.MapW, sy2 = r.height / Defs.MapH;
+            Vector2 ToMini(Vector2 p) => new Vector2(r.x + p.x * sx2, r.y + r.height - p.y * sy2);
+
+            // Flüssigkeit
+            float acidY = Mathf.Clamp(w.AcidLevel * sy2, 0f, r.height);
+            Color liq = Themes.Current.LiqMid;
+            GUI.color = new Color(liq.r, liq.g, liq.b, 0.75f);
+            GUI.DrawTexture(R(r.x, r.y + r.height - acidY, r.width, acidY), texWhite);
+
+            // Kisten
+            foreach (var p in w.Projs)
+            {
+                if (!Defs.IsCrate(p.Kind)) continue;
+                var mp = ToMini(p.Pos);
+                GUI.color = p.Kind == Defs.CrateHealth ? new Color(1f, 0.3f, 0.3f) : new Color(1f, 0.85f, 0.3f);
+                GUI.DrawTexture(R(mp.x - 2f, mp.y - 2f, 4f, 4f), texWhite);
+            }
+
+            // Figuren als farbige Pins (aktive Figur blinkt und ist größer)
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive) continue;
+                var team = w.Team(b.Team);
+                Color tc = team != null ? (Color)team.Color : Color.white;
+                var mp = ToMini(view != null ? view.BotRenderPos(b.Id) : b.Pos);
+                bool active = b.Id == w.ActiveBot && w.Phase != Phase.GameOver;
+                float s = active ? 7f : 5f;
+                GUI.color = new Color(0f, 0f, 0f, 0.8f);
+                GUI.DrawTexture(R(mp.x - s / 2f - 1f, mp.y - s - 2f, s + 2f, s + 2f), texWhite);
+                GUI.color = active && Mathf.Repeat(Time.time * 3f, 1f) < 0.5f ? Color.white : tc;
+                GUI.DrawTexture(R(mp.x - s / 2f, mp.y - s - 1f, s, s), texWhite);
+                GUI.DrawTexture(R(mp.x - 0.5f, mp.y - 1f, 1f, 2f), texWhite);   // Nadel
+            }
+
+            // sichtbarer Bildausschnitt
+            if (rig != null)
+            {
+                Vector2 c = rig.Pos * Defs.PPU;
+                float hw = rig.HalfW * Defs.PPU, hh = rig.HalfH * Defs.PPU;
+                var a = ToMini(new Vector2(c.x - hw, c.y + hh));
+                var b2 = ToMini(new Vector2(c.x + hw, c.y - hh));
+                float x0 = Mathf.Max(r.x, a.x), x1 = Mathf.Min(r.xMax, b2.x);
+                float y0 = Mathf.Max(r.y, a.y), y1 = Mathf.Min(r.yMax, b2.y);
+                if (x1 > x0 && y1 > y0)
+                {
+                    GUI.color = new Color(1f, 1f, 1f, 0.6f);
+                    GUI.DrawTexture(R(x0, y0, x1 - x0, 1f), texWhite);
+                    GUI.DrawTexture(R(x0, y1 - 1f, x1 - x0, 1f), texWhite);
+                    GUI.DrawTexture(R(x0, y0, 1f, y1 - y0), texWhite);
+                    GUI.DrawTexture(R(x1 - 1f, y0, 1f, y1 - y0), texWhite);
+                }
+            }
+            GUI.color = old;
+
+            // Klick/Tippen auf die Minikarte: Kamera dorthin
+            var e = Event.current;
+            if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && R(r).Contains(e.mousePosition) && rig != null)
+            {
+                Vector2 v = new Vector2((e.mousePosition.x / sc - r.x) / sx2, (r.y + r.height - e.mousePosition.y / sc) / sy2);
+                rig.Pan(v / Defs.PPU - rig.Pos);
+                e.Use();
+            }
+        }
+
         int lookEditTeam = -1;
+        GUIStyle sCount;
 
         void DrawLookEditor(TeamState t)
         {
@@ -1205,15 +1319,35 @@ namespace Clunks
                 ShadowLabel(new Rect(sp.x - S(60), Screen.height - sp.y - S(14), S(120), S(28)), f.Text, sHudText, c);
             }
 
+            if (miniVisible) DrawMinimap(w);
+
             // Team-Übersicht
             GUI.Box(R(teamPanel), GUIContent.none, sPanel);
             float maxHp = 1f;
             foreach (var t in w.Teams) maxHp = Mathf.Max(maxHp, w.TeamMaxHp(t.Id));
+            float rowY = teamPanel.y + 8;
             for (int i = 0; i < w.Teams.Count; i++)
             {
                 var t = w.Teams[i];
-                float y0 = teamPanel.y + 8 + i * TeamRowH;
+                float y0 = rowY;
+                rowY += TeamRowHeight(t);
                 bool compactRow = TeamRowH < 30f;
+                // Mehrere Spieler im Team: alle Namen in Reihenfolge – wer jetzt bzw. als Nächstes dran ist
+                if (t.MemberNames.Count > 1)
+                {
+                    int n = t.MemberNames.Count;
+                    var at1 = w.ActiveTeam;
+                    bool playing = at1 != null && at1.Id == t.Id && w.Phase != Phase.GameOver;
+                    int start = (playing ? t.CurMember : t.NextMember) % n;
+                    var order = new System.Text.StringBuilder(Loc.T(playing ? "dran: " : "als Nächstes: "));
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (k > 0) order.Append(" > ");
+                        order.Append(t.MemberNames[(start + k) % n]);
+                    }
+                    ShadowLabel(R(teamPanel.x + 10, y0 + (compactRow ? 19 : 27), 236, 16), order.ToString(), sTiny,
+                        playing ? Color.white : new Color(0.75f, 0.75f, 0.8f));
+                }
                 float hp = w.TeamHp(t.Id);
                 string nm = t.Name + (t.Connected ? "" : " (weg)");
                 ShadowLabel(R(teamPanel.x + 10, y0 - 2, 230, 20), nm + "  " + Mathf.CeilToInt(hp), sTiny, t.Color);
@@ -1257,7 +1391,7 @@ namespace Clunks
             string cap = "";
             switch (w.Phase)
             {
-                case Phase.Turn: tt = Mathf.CeilToInt(Mathf.Max(0f, w.Timer)).ToString(); cap = "ZUG"; break;
+                case Phase.Turn: tt = Mathf.CeilToInt(Mathf.Max(0f, w.Timer)).ToString(); cap = w.Countdown > 0f ? "BEREIT MACHEN" : "ZUG"; break;
                 case Phase.Retreat: tt = Mathf.CeilToInt(Mathf.Max(0f, w.Timer)).ToString(); cap = "RÜCKZUG!"; break;
                 case Phase.Settle: tt = "…"; cap = "BITTE WARTEN"; break;
                 case Phase.GameOver: tt = "-"; cap = "ENDE"; break;
@@ -1315,6 +1449,18 @@ namespace Clunks
                 float a = Mathf.Clamp01((bannerUntil - Time.time) * 2f);
                 var c = bannerCol; c.a = a;
                 ShadowLabel(R(0, VH * 0.42f, VW, 50), banner, sBig, c);
+            }
+
+            // 3-2-1 vor dem Zug
+            if (w.Phase == Phase.Turn && w.Countdown > 0f)
+            {
+                if (sCount == null) sCount = new GUIStyle(sBig) { fontSize = Fs(84) };
+                int n = Mathf.CeilToInt(w.Countdown);
+                float frac = w.Countdown - Mathf.Floor(w.Countdown);
+                var at0 = w.ActiveTeam;
+                Color cc = at0 != null ? (Color)at0.Color : Color.white;
+                cc.a = Mathf.Clamp01(0.35f + frac);
+                ShadowLabel(R(0, VH * 0.52f, VW, 100), n.ToString(), sCount, cc);
             }
 
             // Waffenleiste

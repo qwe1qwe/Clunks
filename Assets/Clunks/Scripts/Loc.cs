@@ -608,6 +608,11 @@ namespace Clunks
             { "Herz", "Heart" },
             { "Schachbrett", "Checkers" },
 
+            // ---- Countdown & Teamreihenfolge ----
+            { "dran: ", "playing: " },
+            { "als Nächstes: ", "next: " },
+            { "BEREIT MACHEN", "GET READY" },
+
             // ---- Zusätzliche Bausteine ----
             { "Mod", "Mod" },
             { "Waffe", "Weapon" },
