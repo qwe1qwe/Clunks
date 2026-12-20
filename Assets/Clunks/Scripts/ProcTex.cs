@@ -227,6 +227,132 @@ namespace Clunks
             return MakeSprite(FromPixels(p, w, h, true), Defs.PPU, new Vector2(0.1f, 0.5f));
         });
 
+        // ---------------- Robo-Werkstatt: Köpfe, Augen, Hüte, Aufkleber ----------------
+        // Pixel-Raster wie bei den Waffen-Symbolen (oberste Zeile zuerst), 'x' = Teamfarbe.
+
+        static Sprite Pix(string key, string[] rows, Color x, Vector2 pivot)
+        {
+            return Cached(key + "_" + ColorUtility.ToHtmlStringRGBA(x), () =>
+            {
+                int h = rows.Length, w = 1;
+                foreach (var r in rows) w = Mathf.Max(w, r.Length);
+                var p = Blank(w, h);
+                for (int row = 0; row < h; row++)
+                    for (int col = 0; col < rows[row].Length; col++)
+                        p[(h - 1 - row) * w + col] = PaletteColor(rows[row][col], x);
+                return MakeSprite(FromPixels(p, w, h, true), Defs.PPU, pivot);
+            });
+        }
+
+        static readonly string[][] Heads =
+        {
+            null, // 0 Kasten = klassischer Kopf (BotHead)
+            new[] { "...cccccc...", "..cwwccccc..", ".cwccccccccc", ".cccccccccc.", "dddddddddddd", "dggggggggggd", "dddddddddddd", ".dddddddddd." },   // Kuppel
+            new[] { ".gggggggggg.", "gddddddddddg", "gdkkkkkkkkdg", "gdkkkkkkkkdg", "gdkkkkkkkkdg", "gdkkkkkkkkdg", "gddddddddddg", ".gg......gg." },   // Röhre
+            new[] { "..xxxxxxxx..", ".xxxxxxxxxx.", ".xxxxxxxxxx.", "xxxxxxxxxxxx", "xxxxxxxxxxxx", "xxxxxxxxxxxx", "xddddddddddx", "xxxxxxxxxxxx" },   // Eimer
+            new[] { "..wwwwwwww..", ".wwwwwwwwww.", "wwwwwwwwwwww", "wwwwwwwwwwww", "wwwwwwwwwwww", ".wwwwwwwwww.", "..wkwkwkww..", "...wwwwww..." },   // Schädel
+        };
+
+        public static Sprite RoboHead(int idx, Color team)
+        {
+            idx = Mathf.Clamp(idx, 0, Heads.Length - 1);
+            if (Heads[idx] == null) return BotHeadPlain;
+            return Pix("head" + idx, Heads[idx], team, new Vector2(0.5f, 0.5f));
+        }
+
+        /// <summary>Klassischer Kopf ohne Augen (die kommen als eigene Ebene).</summary>
+        public static Sprite BotHeadPlain => Cached("headplain", () =>
+        {
+            const int w = 12, h = 8;
+            var p = Blank(w, h);
+            FillRect(p, w, h, 1, 0, w - 2, h, new Color32(70, 74, 86, 255));
+            FillRect(p, w, h, 0, 1, w, h - 2, new Color32(70, 74, 86, 255));
+            FillRect(p, w, h, 1, h - 1, w - 2, 1, new Color32(120, 126, 140, 255));
+            return MakeSprite(FromPixels(p, w, h, true), Defs.PPU, new Vector2(0.5f, 0.5f));
+        });
+
+        static readonly string[][] Eyes =
+        {
+            new[] { "kkkkkkk", "kcccccw", "kkkkkkk" },      // Visier
+            new[] { ".ww..ww", "wkw.wkw", ".ww..ww" },      // Kulleraugen
+            new[] { "..rrr..", ".rryrr.", "..rrr.." },      // Zyklop
+            new[] { "rr...rr", ".rr.rr.", ".......".Replace('.', '.') }, // Böse
+            new[] { ".gg.gg.", "gccgccg", ".gg.gg." },      // Brille
+            new[] { "rr..rr.", "rrr.rrr", ".r...r." },      // Herzchen
+        };
+
+        public static Sprite RoboEyes(int idx)
+        {
+            idx = Mathf.Clamp(idx, 0, Eyes.Length - 1);
+            return Pix("eyes" + idx, Eyes[idx], Color.white, new Vector2(0.5f, 0.5f));
+        }
+
+        static readonly string[][] Hats =
+        {
+            null,
+            new[] { "..kkkkkk..", "..kkkkkk..", "..kkkkkk..", "..kkkkkk..", "..rrrrrr..", "kkkkkkkkkk" },                                   // Zylinder
+            new[] { "....yyyyyy....", "...yyywyyyy...", "..yyyyyyyyyy..", ".yyyyyyyyyyyy.", "oyyyyyyyyyyyyo" },                          // Bauhelm
+            new[] { "y...y...y", "yy.yyy.yy", "yyyyyyyyy", "yryycyyry", "yyyyyyyyy" },                                                  // Krone
+            new[] { "....w....", "...www...", "...xyx...", "..xyxyx..", "..yxyxy..", ".xyxyxyx.", ".yxyxyxy.", "xyxyxyxyx" },               // Partyhut
+            new[] { "...nnnnnn...", "..nnnnnnnn..", "..nnnnnnnn..", "..kkkkkkkk..", "nnnnnnnnnnnn", ".nnnnnnnnnn." },                    // Cowboyhut
+            new[] { "....ww....", "...wwww...", "..xxxxxx..", ".xxxxxxxx.", ".xxxxxxxx.", "wwwwwwwwww" },                                // Pudelmütze
+            new[] { ".....kk.....", "..gggggggg..", "kggggggggggk", "kggggggggggk", "..gggggggg..", "..dddddddd.." },                    // Kochtopf
+            new[] { "w..........w", "ww..gggg..ww", ".wwggggggww.", "..gggggggg..", "..gggggggg..", ".dddddddddd." },                    // Wikingerhelm
+            new[] { "rrrrr.bbbbb", ".....k.....", "....xxx....", "...xbxrx...", "..xxxxxxx..", ".kkkkkkkkk." },                          // Propellermütze
+            new[] { "..yyyyyy..", ".y......y.", "..yyyyyy.." },                                                                         // Heiligenschein
+        };
+
+        public static Sprite RoboHat(int idx, Color team)
+        {
+            idx = Mathf.Clamp(idx, 0, Hats.Length - 1);
+            if (Hats[idx] == null) return null;
+            return Pix("hat" + idx, Hats[idx], team, new Vector2(0.5f, 0f));
+        }
+
+        /// <summary>Höhe (px über Körpermitte), auf der der Hut sitzt.</summary>
+        public static float HatBaseY(int head, int hat)
+        {
+            float top = 12.5f;          // Oberkante aller Köpfe
+            if (hat == 10) top += 3f;   // Heiligenschein schwebt
+            if (hat == 2 || hat == 5 || hat == 8) top -= 1f;   // Helme sitzen etwas tiefer
+            return top;
+        }
+
+        static readonly string[][] Decals =
+        {
+            null,
+            new[] { "", "", "", "", "kkkkkkkkkkkkkkkk", "", "kkkkkkkkkkkkkkkk", "" },                                               // Streifen
+            new[] { "", "", ".......y", "......yyy", "...yyyyyyyyy", "....yyyyyyy", ".....yyyyy", "....yy...yy" },                     // Stern
+            new[] { "", "", "......www", ".....wwwww", ".....wkwkw", ".....wwwww", "......w.w" },                                    // Totenkopf
+            new[] { "", "", "", "", "", "..o..o...o..o", ".ooo.ooo.oooo", "oyoooyoooyooo", "oyyyoyyyoyyyo" },                       // Flammen
+            new[] { "", "", "", "....rr.rr", "...rrrrrrr", "....rrrrr", ".....rrr", "......r" },                                       // Herz
+            new[] { "", "", "", "..kk..kk..kk", "..kk..kk..kk", "....kk..kk..kk", "....kk..kk..kk", "" },                              // Schachbrett
+        };
+
+        public static Sprite RoboDecal(int idx)
+        {
+            idx = Mathf.Clamp(idx, 0, Decals.Length - 1);
+            if (Decals[idx] == null) return null;
+            // auf 16x12 auffüllen, damit es genau über dem Körper liegt
+            var rows = new string[12];
+            for (int i = 0; i < 12; i++) rows[i] = (i < Decals[idx].Length ? Decals[idx][i] : "").PadRight(16, '.');
+            return Pix("decal" + idx, rows, Color.white, new Vector2(0.5f, 0.5f));
+        }
+
+        // ---------------- Kisten ----------------
+
+        public static Sprite CrateWeapon => Pix("crateW", new[]
+        {
+            "nnnnnnnnnnnn", "nyyyyyyyyyyn", "nynnnnnnnnyn", "nyn.kkkk.nyn", "nyn.kggk.nyn", "nynnkggknnyn",
+            "nyn.kggk.nyn", "nyn.kkkk.nyn", "nynnnnnnnnyn", "nyyyyyyyyyyn", "nnnnnnnnnnnn",
+        }, Color.white, new Vector2(0.5f, 0.5f));
+
+        public static Sprite CrateHealth => Pix("crateH", new[]
+        {
+            "wwwwwwwwwwww", "wggggggggggw", "wgwwwrrwwwgw", "wgwwwrrwwwgw", "wgwrrrrrrwgw", "wgwrrrrrrwgw",
+            "wgwwwrrwwwgw", "wgwwwrrwwwgw", "wggggggggggw", "wwwwwwwwwwww",
+        }, Color.white, new Vector2(0.5f, 0.5f));
+
         public static Sprite Barrel => Cached("barrel", () =>
         {
             const int w = 11, h = 14;

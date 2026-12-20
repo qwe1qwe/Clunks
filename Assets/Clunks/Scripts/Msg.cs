@@ -21,6 +21,9 @@ namespace Clunks
         SetAmmo = 12,
         SetGearAllowed = 13,
         SetConfig = 14,
+        JoinTeam = 15,        // byte teamId (255 = eigenes neues Team)
+        AddLocalMember = 16,  // byte teamId, string name (nur Host: weiterer Spieler am selben Gerät)
+        SetLook = 17,         // byte teamId, 5 Byte Aussehen
 
         // Server -> Client
         Lobby = 50,
@@ -34,6 +37,9 @@ namespace Clunks
         EvBuild = 58,
         EvZap = 59,
         EvGust = 60,
+        EvMatchResult = 61,   // Punkte-Abrechnung am Ende eines Matches
+        EvPickup = 62,        // Kiste eingesammelt: Position + Text
+        EvCrate = 63,         // neue Kiste fällt (Kamera kurz hin)
     }
 
     /// <summary>Einfache Binär-Serialisierung: 1 Byte Typ + Nutzdaten.</summary>

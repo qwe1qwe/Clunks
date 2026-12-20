@@ -16,6 +16,42 @@ namespace Clunks
         public int LastBot = -1;
         public WeaponId LastWeapon = WeaponId.Rivet;
 
+        // Mehrere Spieler pro Team: sie wechseln sich Zug für Zug ab
+        public List<ulong> MemberIds = new List<ulong>();
+        public List<string> MemberNames = new List<string>();
+        public byte CurMember;        // wer gerade steuert (Index in MemberIds)
+        public byte[] Look = new byte[5];   // Robo-Werkstatt: Kopf, Augen, Hut, Antenne, Aufkleber
+        public int LobbyPoints, LobbyWins;  // Summe über die Matches dieser Lobby
+
+        public void WriteLook(BinaryWriter w) { for (int i = 0; i < 5; i++) w.Write(Look[i]); }
+        public void ReadLook(BinaryReader r) { for (int i = 0; i < 5; i++) Look[i] = r.ReadByte(); }
+        public int MemberTurns;       // nur Server: wie oft das Team schon dran war
+
+        public ulong CurrentId => MemberIds.Count > 0 ? MemberIds[CurMember % MemberIds.Count] : Owner;
+        public string CurrentName => MemberNames.Count > 0 ? MemberNames[CurMember % MemberNames.Count] : Name;
+        public bool HasMember(ulong id) => MemberIds.Contains(id) || (MemberIds.Count == 0 && Owner == id);
+
+        public void AddMember(ulong id, string name)
+        {
+            MemberIds.Add(id);
+            MemberNames.Add(name);
+        }
+
+        public void WriteMembers(BinaryWriter w)
+        {
+            int n = Mathf.Min(MemberIds.Count, 16);
+            w.Write((byte)n);
+            for (int i = 0; i < n; i++) { w.Write(MemberIds[i]); w.Write(MemberNames[i] ?? ""); }
+        }
+
+        public void ReadMembers(BinaryReader r)
+        {
+            MemberIds.Clear();
+            MemberNames.Clear();
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++) { MemberIds.Add(r.ReadUInt64()); MemberNames.Add(r.ReadString()); }
+        }
+
         public Color32 Color => Defs.TeamColors[ColorIdx % Defs.TeamColors.Length];
     }
 
@@ -30,6 +66,7 @@ namespace Clunks
         public bool FloatUsed;       // Schwimmbojen schon verbraucht (nur Server)
         public bool Sunk;            // in die Säure gefallen – treibt, bis sie explodiert
         public bool ChuteOpen;       // Fallschirm offen (nur Server)
+        public int KilledBy = -1;    // Team, in dessen Zug die Figur „erledigt“ wurde (nur Server, für Punkte)
         public sbyte Facing = 1;
         public float Aim = 20f;      // Grad, relativ zur Blickrichtung
     }
@@ -156,6 +193,8 @@ namespace Clunks
                 w.Write(t.Name);
                 w.Write(t.ColorIdx);
                 w.Write((byte)t.Gear);
+                t.WriteMembers(w);
+                t.WriteLook(w);
             }
             w.Write((byte)Bots.Count);
             foreach (var b in Bots)
@@ -198,6 +237,8 @@ namespace Clunks
                 t.Name = r.ReadString();
                 t.ColorIdx = r.ReadByte();
                 t.Gear = (GearId)r.ReadByte();
+                t.ReadMembers(r);
+                t.ReadLook(r);
                 ws.Teams.Add(t);
             }
             int bc = r.ReadByte();
@@ -255,6 +296,7 @@ namespace Clunks
             foreach (var t in Teams)
             {
                 w.Write(t.Connected);
+                w.Write(t.CurMember);
                 for (int i = 0; i < t.Ammo.Length; i++) w.Write((sbyte)Mathf.Clamp(t.Ammo[i], -1, 99));
             }
             foreach (var b in Bots)
@@ -316,6 +358,7 @@ namespace Clunks
             foreach (var t in Teams)
             {
                 t.Connected = r.ReadBoolean();
+                t.CurMember = r.ReadByte();
                 for (int i = 0; i < t.Ammo.Length; i++) t.Ammo[i] = r.ReadSByte();
             }
             foreach (var b in Bots)

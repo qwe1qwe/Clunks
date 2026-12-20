@@ -1,5 +1,15 @@
 // Browser-Hilfen für Clunks (nur im WebGL-Build aktiv).
 mergeInto(LibraryManager.library, {
+  // Bevorzugte Sprache des Browsers, z. B. "de-DE" oder "en-US"
+  ClunksBrowserLang: function () {
+    var s = "";
+    try { s = (navigator.languages && navigator.languages[0]) || navigator.language || ""; } catch (e) {}
+    var size = lengthBytesUTF8(s) + 1;
+    var buf = _malloc(size);
+    stringToUTF8(s, buf, size);
+    return buf;
+  },
+
   // ?join=CODE aus der Adresszeile entfernen (Streamer: Code nicht im Bild)
   ClunksClearQuery: function () {
     try {

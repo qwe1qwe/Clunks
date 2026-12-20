@@ -95,6 +95,7 @@ namespace Clunks
         bool rmbDrag, rmbWasHeld;
         HudBtn[] bWeap;
         Rect teamPanel;
+        float TeamRowH => World != null && World.Teams.Count > 8 ? 22f : 34f;   // bei vielen Teams kompakter
 
         float sc = 1f;
         const float VH = 720f;
@@ -111,6 +112,11 @@ namespace Clunks
         bool localHasTarget;
         Vector2 focusPos;
         float focusUntil;
+
+        // Punkte-Abrechnung des letzten Matches (für Spielende-Anzeige und Lobby-Tab „Punkte“)
+        MatchResult lastResult;
+        bool resultUnseen;
+        bool lookSent;   // gespeichertes Roboter-Aussehen schon an den Host geschickt?
         float bubbleT;
         readonly Dictionary<int, Vector2> ptrStart = new Dictionary<int, Vector2>();
         readonly Dictionary<int, bool> ptrMoved = new Dictionary<int, bool>();
@@ -236,6 +242,8 @@ namespace Clunks
 
         void HostGame(bool hotseat)
         {
+            lookSent = false;
+            lastResult = null;
             SaveName();
             status = "";
             if (net.Busy) { status = "Netzwerk fährt noch herunter – bitte gleich nochmal versuchen."; return; }
@@ -258,6 +266,8 @@ namespace Clunks
 
         async void HostOnline()
         {
+            lookSent = false;
+            lastResult = null;
             SaveName();
             status = "";
             if (net.Busy || netBusy) { status = "Bitte kurz warten …"; return; }
@@ -285,6 +295,8 @@ namespace Clunks
 
         async void JoinOnline(string code)
         {
+            lookSent = false;
+            lastResult = null;
             SaveName();
             status = "";
             if (string.IsNullOrWhiteSpace(code)) { status = "Bitte den Code des Hosts eingeben."; return; }
@@ -332,6 +344,8 @@ namespace Clunks
 
         void Join(string ip, ushort port)
         {
+            lookSent = false;
+            lastResult = null;
             SaveName();
             status = "";
             if (string.IsNullOrWhiteSpace(ip)) return;
@@ -351,6 +365,8 @@ namespace Clunks
 
         void Leave()
         {
+            lookSent = false;
+            lastResult = null;
             net.Shutdown();
             server = null;
             EndMatchLocal();
@@ -414,6 +430,10 @@ namespace Clunks
                 t.Name = r.ReadString();
                 t.ColorIdx = r.ReadByte();
                 t.Gear = (GearId)r.ReadByte();
+                t.ReadMembers(r);
+                t.ReadLook(r);
+                t.LobbyPoints = r.ReadInt32();
+                t.LobbyWins = r.ReadInt16();
                 cTeams.Add(t);
             }
         }
@@ -548,6 +568,34 @@ namespace Clunks
                     Sfx.Play(amt > 0 ? Snd.Hit : Snd.Heal, Defs.ToWorld(pos), amt > 0 ? 0.7f : 0.5f);
                     break;
                 }
+                case MsgType.EvPickup:
+                {
+                    var pp = r.ReadV2();
+                    string txt = r.ReadString();
+                    floats.Add(new FloatText
+                    {
+                        Pos = (Vector2)Defs.ToWorld(pp) + new Vector2(0f, 1.5f),
+                        Text = txt,
+                        Col = new Color(1f, 0.9f, 0.35f),
+                        T = 0f
+                    });
+                    Sfx.Play(Snd.Heal, pp / Defs.PPU, 0.7f, 1.3f);
+                    break;
+                }
+                case MsgType.EvCrate:
+                {
+                    var cp = r.ReadV2();
+                    focusPos = cp / Defs.PPU;
+                    focusUntil = Time.time + 1.4f;
+                    banner = "Versorgung!";
+                    bannerCol = new Color(1f, 0.85f, 0.3f);
+                    bannerUntil = Time.time + 1.4f;
+                    break;
+                }
+                case MsgType.EvMatchResult:
+                    lastResult = MatchResult.Read(r);
+                    resultUnseen = true;
+                    break;
                 case MsgType.EvGust:
                 {
                     var o = r.ReadV2();
@@ -635,13 +683,54 @@ namespace Clunks
             seenProj.Clear();
             fx.Clear();
             if (ui == UiState.Match) ui = UiState.Lobby;
+            if (lastResult != null) lobbyTab = 5;   // nach dem Match: Punkte zeigen
+        }
+
+        // ---------------- Robo-Werkstatt: Aussehen merken ----------------
+
+        static byte[] SavedLook()
+        {
+            string s = PlayerPrefs.GetString("sb_look", "");
+            var parts = s.Split(',');
+            if (parts.Length != 5) return null;
+            var b = new byte[5];
+            for (int i = 0; i < 5; i++) { if (!byte.TryParse(parts[i], out b[i])) return null; }
+            return b;
+        }
+
+        static void SaveLook(byte[] look)
+        {
+            PlayerPrefs.SetString("sb_look", string.Join(",", look));
+            PlayerPrefs.Save();
+        }
+
+        void SendLook(TeamState t, byte[] look)
+        {
+            byte id = t.Id;
+            var copy = (byte[])look.Clone();
+            net.SendToServer(MsgIO.Build(MsgType.SetLook, w => { w.Write(id); w.Write(copy, 0, 5); }));
+        }
+
+        /// <summary>Beim Betreten der Lobby das zuletzt gebaute Roboter-Aussehen fürs eigene Team übernehmen.</summary>
+        void ApplySavedLookOnce()
+        {
+            if (lookSent || World != null) return;
+            TeamState mine = null;
+            foreach (var t in LobbyTeams) if (t.HasMember(net.LocalId)) { mine = t; break; }
+            if (mine == null) return;
+            lookSent = true;
+            var saved = SavedLook();
+            if (saved == null) return;
+            bool same = true;
+            for (int i = 0; i < 5; i++) if (mine.Look[i] != saved[i]) same = false;
+            if (!same) SendLook(mine, saved);
         }
 
         // =====================================================================
         // Match-Eingabe
         // =====================================================================
 
-        bool IsMine(TeamState t) => t != null && t.Owner == net.LocalId;
+        bool IsMine(TeamState t) => t != null && t.HasMember(net.LocalId);
 
         bool IsMyTurn()
         {
@@ -650,7 +739,8 @@ namespace Clunks
             var a = w.Active;
             if (a == null || !a.Alive) return false;
             if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return false;
-            return IsMine(w.ActiveTeam);
+            var t = w.ActiveTeam;
+            return t != null && t.CurrentId == net.LocalId;
         }
 
         Vector2 ToV(Vector2 screen) => new Vector2(screen.x / sc, (Screen.height - screen.y) / sc);
@@ -756,7 +846,7 @@ namespace Clunks
             }
 
             int teams = w.Teams.Count;
-            teamPanel = new Rect(10, 10, 250, 14 + teams * 34);
+            teamPanel = new Rect(10, 10, 250, 14 + teams * TeamRowH);
         }
 
         void UpdateButtons()
@@ -796,8 +886,10 @@ namespace Clunks
                 if (a0 != null && t0 != null && w.Phase == Phase.Turn)
                 {
                     // Hot-Seat: immer mit Spielername, damit klar ist, wer ans Gerät muss
-                    bool hotseatOrMine = IsMine(t0);
-                    banner = hotseatOrMine ? "Du bist dran, " + t0.Name + "!" : t0.Name + " ist dran";
+                    bool hotseatOrMine = t0.CurrentId == net.LocalId;
+                    string who = t0.CurrentName;
+                    if (t0.MemberIds.Count > 1 && who != t0.Name) who += " (Team " + t0.Name + ")";
+                    banner = hotseatOrMine ? "Du bist dran, " + who + "!" : who + " ist dran";
                     Sfx.Play(Snd.Chime, null, hotseatOrMine ? 0.6f : 0.35f);
                     bannerCol = t0.Color;
                     bannerUntil = Time.time + 2.4f;
@@ -1166,6 +1258,57 @@ namespace Clunks
             if (w.Phase == Phase.Settle) return; // Kamera bleibt, wo die Action war
             if (w.Active != null && w.Active.Alive && w.Phase != Phase.GameOver)
                 rig.Follow(Defs.ToWorld(view.BotRenderPos(w.ActiveBot)));
+        }
+    }
+
+    /// <summary>Punkte-Abrechnung eines Matches (vom Host geschickt).</summary>
+    public class MatchResult
+    {
+        public class Row
+        {
+            public byte ColorIdx;
+            public string Name;
+            public int Damage, Kills, SelfDamage, TeamKills, Survivors, Crates, Total, LobbyTotal, LobbyWins;
+            public bool Win;
+            public Color Color => Defs.TeamColors[ColorIdx % Defs.TeamColors.Length];
+        }
+        public class Title
+        {
+            public string Name, Desc, Team;
+            public byte ColorIdx;
+        }
+
+        public readonly System.Collections.Generic.List<Row> Rows = new System.Collections.Generic.List<Row>();
+        public readonly System.Collections.Generic.List<Title> Titles = new System.Collections.Generic.List<Title>();
+
+        public static MatchResult Read(BinaryReader r)
+        {
+            var m = new MatchResult();
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++)
+            {
+                var row = new Row
+                {
+                    ColorIdx = r.ReadByte(),
+                    Name = r.ReadString(),
+                    Damage = r.ReadInt16(),
+                    Kills = r.ReadInt16(),
+                    SelfDamage = r.ReadInt16(),
+                    TeamKills = r.ReadInt16(),
+                    Survivors = r.ReadInt16(),
+                    Crates = r.ReadInt16(),
+                    Win = r.ReadBoolean(),
+                    Total = r.ReadInt32(),
+                    LobbyTotal = r.ReadInt32(),
+                    LobbyWins = r.ReadInt16(),
+                };
+                m.Rows.Add(row);
+            }
+            int tn = r.ReadByte();
+            for (int i = 0; i < tn; i++)
+                m.Titles.Add(new Title { Name = r.ReadString(), Desc = r.ReadString(), Team = r.ReadString(), ColorIdx = r.ReadByte() });
+            m.Rows.Sort((a, b) => b.Total.CompareTo(a.Total));
+            return m;
         }
     }
 }

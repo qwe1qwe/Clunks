@@ -242,12 +242,13 @@ namespace Clunks
 #endif
             GUILayout.Space(S(12));
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Touch: " + (touchUi ? "AN" : "AUS"), sButton))
+            if (GUILayout.Button(Loc.T("Touch: ") + Loc.T(touchUi ? "AN" : "AUS"), sButton))
             {
                 touchUi = !touchUi;
                 PlayerPrefs.SetInt("sb_touch", touchUi ? 1 : 0);
             }
             if (GUILayout.Button("Audio", sButton)) audioPanel = true;
+            if (GUILayout.Button(Loc.ButtonLabel(), sButton)) Loc.Cycle();
 #if !UNITY_WEBGL || UNITY_EDITOR
             if (GUILayout.Button("Beenden", sButton)) Application.Quit();
 #endif
@@ -308,17 +309,18 @@ namespace Clunks
         string jsonText = "";
         string jsonStatus = "";
         Vector2 jsonScroll;
-        static readonly string[] Tabs = { "Teams", "Regeln", "Waffen", "Werkstatt", "Mod (JSON)" };
+        static readonly string[] Tabs = { "Teams", "Regeln", "Waffen", "Werkstatt", "Mod (JSON)", "Punkte" };
 
         void DrawLobby()
         {
+            if (Event.current.type == EventType.Layout) ApplySavedLookOnce();
             BeginPanel(820, 690, 15);
             GUILayout.Label(IsHost ? "Lobby (du bist Host)" : "Lobby", sBig, GUILayout.Height(S(44)));
             if (IsHost && !string.IsNullOrEmpty(hostCode))
             {
                 GUILayout.BeginHorizontal();
                 // Code standardmäßig verdeckt (Streamer) – per Klick einblendbar
-                GUILayout.Label("Online-Code: " + (showCode ? hostCode : new string('•', hostCode.Length)), sLabel);
+                GUILayout.Label("Online-Code: " + (showCode ? hostCode : "******"), sLabel);
                 if (GUILayout.Button(showCode ? "Verbergen" : "Zeigen", sButton, GUILayout.Width(S(130)))) showCode = !showCode;
                 if (GUILayout.Button("Code kopieren", sButton, GUILayout.Width(S(170))))
                 {
@@ -367,14 +369,16 @@ namespace Clunks
             }
             else
             {
-                lobbyScroll = GUILayout.BeginScrollView(lobbyScroll, GUILayout.Height(S(lobbyTab == 0 && IsHost ? 300 : 390)));
-                HandleWheel(ref lobbyScroll);
+                float lobbyH = S(lobbyTab == 0 && IsHost ? 300 : 390);
+                lobbyScroll = GUILayout.BeginScrollView(lobbyScroll, GUILayout.Height(lobbyH));
+                HandleWheel(ref lobbyScroll, lobbyH);
                 switch (lobbyTab)
                 {
                     case 0: DrawTeams(teams); break;
                     case 1: DrawRules(); break;
                     case 2: DrawConfig(); break;
                     case 3: DrawWorkshop(); break;
+                    case 5: DrawPoints(); break;
                 }
                 GUILayout.EndScrollView();
             }
@@ -383,13 +387,13 @@ namespace Clunks
             {
                 if (lobbyTab == 0)
                 {
-                    if (net.Offline && teams.Length < 2)
-                        GUILayout.Label("Namen des nächsten Spielers eingeben und hinzufügen:", sTiny);
+                    bool hasName = !string.IsNullOrWhiteSpace(localName2);
+                    GUILayout.Label(hasName ? "Weiterer Spieler an diesem Gerät: „Neues Team“ oder bei einem Team „+ Spieler“ (wechseln sich dann ab)."
+                                            : "Weiterer Spieler an diesem Gerät – erst links seinen Namen eintippen:", sTiny);
                     GUILayout.BeginHorizontal();
                     localName2 = GUILayout.TextField(localName2 ?? "", 16, sField, GUILayout.Width(S(240)));
-                    bool hasName = !string.IsNullOrWhiteSpace(localName2);
                     GUI.enabled = hasName;
-                    if (GUILayout.Button(hasName ? "Weiteren Spieler an diesem Gerät" : "Name fehlt", sButton))
+                    if (GUILayout.Button("Neues Team", sButton))
                     {
                         string nm = MsgIO.Clean(localName2);
                         net.SendToServer(MsgIO.Build(MsgType.AddLocalTeam, w => w.Write(nm)));
@@ -416,7 +420,7 @@ namespace Clunks
         {
             foreach (var t in teams)
             {
-                bool mine = t.Owner == net.LocalId;
+                bool mine = t.HasMember(net.LocalId);
                 GUILayout.BeginHorizontal();
                 Swatch(t.Color, 28);
                 GUILayout.Space(S(8));
@@ -442,8 +446,218 @@ namespace Clunks
                     net.SendToServer(MsgIO.Build(MsgType.RemoveTeam, w => w.Write(id)));
                 }
                 GUILayout.EndHorizontal();
+
+                // Mitspieler im Team (wechseln sich Zug für Zug ab)
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("      Spieler: " + string.Join(", ", t.MemberNames) +
+                                (t.MemberNames.Count > 1 ? "  – wechseln sich ab" : ""), sTiny);
+                GUILayout.FlexibleSpace();
+                if (IsHost)
+                {
+                    bool canAdd = !string.IsNullOrWhiteSpace(localName2);
+                    GUI.enabled = canAdd;
+                    if (GUILayout.Button("+ Spieler", sButton, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
+                    {
+                        byte id = t.Id;
+                        string nm = MsgIO.Clean(localName2);
+                        net.SendToServer(MsgIO.Build(MsgType.AddLocalMember, w => { w.Write(id); w.Write(nm); }));
+                        Defer(() => localName2 = "");
+                    }
+                    GUI.enabled = true;
+                }
+                else if (!mine)
+                {
+                    if (GUILayout.Button("Beitreten", sButton, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
+                    {
+                        byte id = t.Id;
+                        net.SendToServer(MsgIO.Build(MsgType.JoinTeam, w => w.Write(id)));
+                    }
+                }
+                else if (t.MemberIds.Count > 1)
+                {
+                    if (GUILayout.Button("Eigenes Team", sButton, GUILayout.Width(S(180)), GUILayout.Height(S(32))))
+                        net.SendToServer(MsgIO.Build(MsgType.JoinTeam, w => w.Write((byte)255)));
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
                 GUILayout.Label("      Ausrüstung: " + g.Desc, sTiny);
+                GUILayout.FlexibleSpace();
+                if (mine && GUILayout.Button(lookEditTeam == t.Id ? "Werkstatt zu" : "Robo-Werkstatt", sButton, GUILayout.Width(S(200)), GUILayout.Height(S(32))))
+                {
+                    byte id = t.Id;
+                    Defer(() => lookEditTeam = lookEditTeam == id ? -1 : id);
+                }
+                GUILayout.EndHorizontal();
+                if (mine && lookEditTeam == t.Id) DrawLookEditor(t);
                 GUILayout.Space(S(4));
+            }
+        }
+
+        // ---------------- Robo-Werkstatt ----------------
+
+        int lookEditTeam = -1;
+
+        void DrawLookEditor(TeamState t)
+        {
+            GUILayout.BeginHorizontal();
+            var prev = GUILayoutUtility.GetRect(S(150), S(150), GUILayout.Width(S(150)), GUILayout.Height(S(150)));
+            DrawRoboPreview(prev, t.Color, t.Look);
+            GUILayout.BeginVertical();
+            for (int part = 0; part < 5; part++)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(Defs.LookParts[part], sSmall, GUILayout.Width(S(120)));
+                int dir = 0;
+                if (GUILayout.Button("<", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = -1;
+                GUILayout.Label(Defs.LookName(part, t.Look[part]), sCenter, GUILayout.Width(S(190)));
+                if (GUILayout.Button(">", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = 1;
+                GUILayout.EndHorizontal();
+                if (dir != 0)
+                {
+                    var look = (byte[])t.Look.Clone();
+                    int n = Defs.LookCount(part);
+                    look[part] = (byte)((look[part] + dir + n) % n);
+                    ApplyLook(t, look);
+                }
+            }
+            if (GUILayout.Button("Zufällig", sButton, GUILayout.Height(S(32))))
+            {
+                var look = new byte[5];
+                for (int part = 0; part < 5; part++) look[part] = (byte)Random.Range(0, Defs.LookCount(part));
+                ApplyLook(t, look);
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+            GUILayout.Label("      Gilt für alle Figuren des Teams und wird für die nächste Lobby gemerkt.", sTiny);
+        }
+
+        void ApplyLook(TeamState t, byte[] look)
+        {
+            System.Array.Copy(look, t.Look, 5);   // sofort anzeigen, der Host bestätigt per Lobby-Update
+            SaveLook(look);
+            SendLook(t, look);
+        }
+
+        /// <summary>Roboter-Vorschau aus denselben Teilen wie im Spiel.</summary>
+        void DrawRoboPreview(Rect r, Color team, byte[] look)
+        {
+            var old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.35f);
+            GUI.DrawTexture(r, texWhite);
+            GUI.color = old;
+            // Ursprung = Körpermitte, Einheiten = Sprite-Pixel (wie im Spiel)
+            float px = r.height / 42f;
+            Vector2 c = new Vector2(r.center.x - px, r.y + r.height * 0.64f);
+            void Part(Sprite s, float x, float y, Color col)
+            {
+                if (s == null) return;
+                var tr = s.textureRect;
+                var tex = s.texture;
+                float w = tr.width * px, h = tr.height * px;
+                Vector2 piv = s.pivot * px;
+                var dst = new Rect(c.x + x * px - piv.x, c.y - y * px - (h - piv.y), w, h);
+                var uv = new Rect(tr.x / tex.width, tr.y / tex.height, tr.width / tex.width, tr.height / tex.height);
+                var o = GUI.color;
+                GUI.color = col;
+                GUI.DrawTextureWithTexCoords(dst, tex, uv);
+                GUI.color = o;
+            }
+            void Stick(float x)
+            {
+                var o = GUI.color;
+                GUI.color = new Color(0.6f, 0.6f, 0.65f);
+                GUI.DrawTexture(new Rect(c.x + (x - 0.5f) * px, c.y - 16f * px, px, 6.5f * px), texWhite);
+                GUI.color = o;
+            }
+            if (look[3] != 1) { Stick(-3f); Part(ProcTex.SoftCircle, -3f, 16.5f, look[3] == 3 ? new Color(1f, 0.15f, 0.1f) : team); }
+            if (look[3] == 2) { Stick(4f); Part(ProcTex.SoftCircle, 4f, 16.5f, team); }
+            Part(ProcTex.BotTreads, 0f, -8f, Color.white);
+            Part(ProcTex.BotBody, 0f, 0f, team);
+            Part(ProcTex.RoboDecal(look[4]), 0f, 0f, Color.white);
+            Part(ProcTex.RoboHead(look[0], team), 1f, 8.5f, Color.white);
+            Part(ProcTex.RoboEyes(look[1]), 2.5f, 8f, Color.white);
+            Part(ProcTex.RoboHat(look[2], team), 1f, ProcTex.HatBaseY(look[0], look[2]), Color.white);
+            Part(ProcTex.BotArm, 2f, 0f, Color.white);
+        }
+
+        // ---------------- Punkte ----------------
+
+        Vector2 pointsScroll, resultScroll;
+
+        void DrawPoints()
+        {
+            var teams = LobbyTeams.ToArray();
+            System.Array.Sort(teams, (a, b) => b.LobbyPoints.CompareTo(a.LobbyPoints));
+            GUILayout.Label("Gesamtwertung dieser Lobby", sLabel);
+            if (teams.Length == 0) GUILayout.Label("Noch keine Teams.", sSmall);
+            for (int i = 0; i < teams.Length; i++)
+            {
+                var t = teams[i];
+                GUILayout.BeginHorizontal();
+                GUILayout.Label((i + 1) + ".", sLabel, GUILayout.Width(S(44)));
+                Swatch(t.Color, 22);
+                GUILayout.Space(S(6));
+                GUILayout.Label(t.Name + (i == 0 && t.LobbyPoints > 0 ? "  – Führung" : ""), sLabel, GUILayout.Width(S(300)));
+                GUILayout.Label(t.LobbyPoints + " Pkt.", sLabel, GUILayout.Width(S(150)));
+                GUILayout.Label(t.LobbyWins + " Siege", sSmall);
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Space(S(10));
+            if (lastResult == null)
+            {
+                GUILayout.Label("Nach jedem Match steht hier, wer wofür wie viele Punkte bekommen hat.", sTiny);
+                GUILayout.Label(PointRulesText(), sTiny);
+                return;
+            }
+            GUILayout.Label("Letztes Match", sLabel);
+            DrawResultTable(lastResult, false);
+        }
+
+        static string PointRulesText() => Loc.English
+            ? "Points: damage +" + Defs.PtsPerDamage + "/HP • kill +" + Defs.PtsPerKill + " • win +" + Defs.PtsWin +
+              " • surviving figure +" + Defs.PtsPerSurvivor + " • crate +" + Defs.PtsPerCrate +
+              " • self damage " + Defs.PtsPerSelfDamage + "/HP • own figure destroyed " + Defs.PtsPerTeamKill
+            : "Punkte: Schaden +" + Defs.PtsPerDamage + "/HP • Abschuss +" + Defs.PtsPerKill + " • Sieg +" + Defs.PtsWin +
+              " • überlebende Figur +" + Defs.PtsPerSurvivor + " • Kiste +" + Defs.PtsPerCrate +
+              " • Eigenschaden " + Defs.PtsPerSelfDamage + "/HP • eigene Figur erledigt " + Defs.PtsPerTeamKill;
+
+        void DrawResultTable(MatchResult res, bool compact)
+        {
+            foreach (var row in res.Rows)
+            {
+                GUILayout.BeginHorizontal();
+                Swatch(row.Color, 20);
+                GUILayout.Space(S(6));
+                GUILayout.Label(row.Name + (row.Win ? "  – Sieg" : ""), sLabel, GUILayout.Width(S(compact ? 220 : 280)));
+                GUILayout.Label((row.Total >= 0 ? "+" : "") + row.Total + " Pkt.", sLabel, GUILayout.Width(S(150)));
+                GUILayout.Label("Summe " + row.LobbyTotal, sSmall);
+                GUILayout.EndHorizontal();
+                if (!compact)
+                {
+                    var parts = new System.Collections.Generic.List<string>();
+                    if (row.Damage != 0) parts.Add("Schaden " + row.Damage + " → +" + row.Damage * Defs.PtsPerDamage);
+                    if (row.Kills != 0) parts.Add("Abschüsse " + row.Kills + " → +" + row.Kills * Defs.PtsPerKill);
+                    if (row.Win) parts.Add("Sieg → +" + Defs.PtsWin);
+                    if (row.Survivors != 0) parts.Add("Überlebende " + row.Survivors + " → +" + row.Survivors * Defs.PtsPerSurvivor);
+                    if (row.Crates != 0) parts.Add("Kisten " + row.Crates + " → +" + row.Crates * Defs.PtsPerCrate);
+                    if (row.SelfDamage != 0) parts.Add("Eigenschaden " + row.SelfDamage + " → " + row.SelfDamage * Defs.PtsPerSelfDamage);
+                    if (row.TeamKills != 0) parts.Add("eigene Figuren erledigt " + row.TeamKills + " → " + row.TeamKills * Defs.PtsPerTeamKill);
+                    GUILayout.Label("      " + (parts.Count > 0 ? string.Join("  •  ", parts) : "keine Punkte"), sTiny);
+                }
+            }
+            if (res.Titles.Count > 0)
+            {
+                GUILayout.Space(S(6));
+                GUILayout.Label("Titel", sLabel);
+                foreach (var tt in res.Titles)
+                {
+                    GUILayout.BeginHorizontal();
+                    Swatch(Defs.TeamColors[tt.ColorIdx % Defs.TeamColors.Length], 16);
+                    GUILayout.Space(S(6));
+                    GUILayout.Label(tt.Name, sSmall, GUILayout.Width(S(200)));
+                    GUILayout.Label(tt.Team + "  (" + tt.Desc + ")", sSmall);
+                    GUILayout.EndHorizontal();
+                }
             }
         }
 
@@ -551,7 +765,7 @@ namespace Clunks
 
             // ---- Abschnittsliste ----
             jsonListScroll = GUILayout.BeginScrollView(jsonListScroll, false, true, GUILayout.Width(S(250)), GUILayout.Height(viewH));
-            HandleWheel(ref jsonListScroll);
+            HandleWheel(ref jsonListScroll, viewH, S(250));
             var small = new GUIStyle(sButton) { fontSize = Fs(13), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
             foreach (var sec in list)
             {
@@ -575,7 +789,7 @@ namespace Clunks
             float textH = Mathf.Max(edH, ta.CalcHeight(new GUIContent(jsonText ?? ""), innerW - S(20)) + S(20));
             GUILayout.BeginHorizontal();
             jsonScroll = GUILayout.BeginScrollView(jsonScroll, false, true, GUILayout.Height(edH), GUILayout.Width(innerW));
-            HandleWheel(ref jsonScroll);
+            HandleWheel(ref jsonScroll, edH, innerW);
             jsonText = GUILayout.TextArea(jsonText ?? "", ta, GUILayout.Height(textH));
             GUILayout.EndScrollView();
             GUILayout.BeginVertical(GUILayout.Width(S(60)));
@@ -647,10 +861,15 @@ namespace Clunks
         }
 
         /// <summary>Mausrad in der zuletzt begonnenen Scroll-Ansicht – funktioniert auch, wenn ein Textfeld den Fokus hat.</summary>
-        void HandleWheel(ref Vector2 scroll)
+        /// <summary>
+        /// Mausrad für die gerade begonnene Scroll-Ansicht – nur wenn die Maus auch darüber ist.
+        /// (Innerhalb von BeginScrollView ist mousePosition in Inhalts-Koordinaten, der sichtbare Bereich
+        /// liegt also bei scroll … scroll + Größe.) Vorher hat die Liste links das Rad auch für den Editor geschluckt.
+        /// </summary>
+        void HandleWheel(ref Vector2 scroll, float viewH, float viewW = 100000f)
         {
             var e = Event.current;
-            if (e.type == EventType.ScrollWheel)
+            if (e.type == EventType.ScrollWheel && new Rect(scroll.x, scroll.y, viewW, viewH).Contains(e.mousePosition))
             {
                 scroll.y = Mathf.Max(0f, scroll.y + e.delta.y * S(20));
                 e.Use();
@@ -935,6 +1154,7 @@ namespace Clunks
 
         void ShadowLabel(Rect r, string text, GUIStyle st, Color c)
         {
+            text = Loc.T(text);
             var old = GUI.color;
             GUI.color = new Color(0f, 0f, 0f, 0.75f * c.a);
             GUI.Label(new Rect(r.x + S(1.5f), r.y + S(1.5f), r.width, r.height), text, st);
@@ -992,13 +1212,14 @@ namespace Clunks
             for (int i = 0; i < w.Teams.Count; i++)
             {
                 var t = w.Teams[i];
-                float y0 = teamPanel.y + 8 + i * 34;
+                float y0 = teamPanel.y + 8 + i * TeamRowH;
+                bool compactRow = TeamRowH < 30f;
                 float hp = w.TeamHp(t.Id);
                 string nm = t.Name + (t.Connected ? "" : " (weg)");
                 ShadowLabel(R(teamPanel.x + 10, y0 - 2, 230, 20), nm + "  " + Mathf.CeilToInt(hp), sTiny, t.Color);
                 // Ein Abschnitt pro Figur, getrennt durch Linien
                 var old = GUI.color;
-                float barX = teamPanel.x + 10, barW = 228f * Mathf.Clamp01(w.TeamMaxHp(t.Id) / maxHp), barY = y0 + 18, barH = 9f;
+                float barX = teamPanel.x + 10, barW = 228f * Mathf.Clamp01(w.TeamMaxHp(t.Id) / maxHp), barY = y0 + (compactRow ? 13 : 18), barH = compactRow ? 6f : 9f;
                 GUI.color = new Color(0f, 0f, 0f, 0.55f);
                 GUI.DrawTexture(R(barX, barY, barW, barH), texWhite);
                 float teamMax = Mathf.Max(1f, w.TeamMaxHp(t.Id));
@@ -1183,13 +1404,20 @@ namespace Clunks
             // Spielende
             if (w.Phase == Phase.GameOver)
             {
-                BeginPanel(560, 280);
+                BeginPanel(700, lastResult != null ? 640 : 280);
                 var wt = w.Winner >= 0 ? w.Team((byte)w.Winner) : null;
                 string txt = wt != null ? wt.Name + " gewinnt!" : "Unentschieden!";
                 var old = GUI.color;
                 if (wt != null) GUI.color = wt.Color;
-                GUILayout.Label(txt, sBig, GUILayout.Height(S(70)));
+                GUILayout.Label(txt, sBig, GUILayout.Height(S(60)));
                 GUI.color = old;
+                if (lastResult != null)
+                {
+                    resultScroll = GUILayout.BeginScrollView(resultScroll, GUILayout.Height(S(400)));
+                    HandleWheel(ref resultScroll, S(400));
+                    DrawResultTable(lastResult, false);
+                    GUILayout.EndScrollView();
+                }
                 if (IsHost)
                 {
                     if (GUILayout.Button("Zurück zur Lobby", sButton))
@@ -1207,7 +1435,7 @@ namespace Clunks
                 GUILayout.Label("Das Spiel läuft für alle anderen weiter.", sSmall);
                 if (GUILayout.Button("Weiter", sButton)) paused = false;
                 if (GUILayout.Button("Audio", sButton)) audioPanel = true;
-                if (GUILayout.Button("Touch-Steuerung: " + (touchUi ? "AN" : "AUS"), sButton))
+                if (GUILayout.Button(Loc.T("Touch-Steuerung: ") + Loc.T(touchUi ? "AN" : "AUS"), sButton))
                 {
                     touchUi = !touchUi;
                     PlayerPrefs.SetInt("sb_touch", touchUi ? 1 : 0);

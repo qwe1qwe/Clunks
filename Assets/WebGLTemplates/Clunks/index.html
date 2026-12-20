@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
@@ -38,15 +38,24 @@
     <div id="loading">
       <h1>{{{ PRODUCT_NAME }}}</h1>
       <div id="bar"><div id="fill"></div></div>
-      <div id="msg">Lädt …</div>
+      <div id="msg">Loading …</div>
     </div>
-    <button id="fs" title="Vollbild">⛶ Vollbild</button>
+    <button id="fs" title="Fullscreen">⛶ Fullscreen</button>
     <script>
       var canvas = document.getElementById("unity-canvas");
       var loading = document.getElementById("loading");
       var fill = document.getElementById("fill");
       var msg = document.getElementById("msg");
       var fsBtn = document.getElementById("fs");
+
+      // Ladeseite in Browsersprache (Deutsch oder Englisch)
+      var de = ((navigator.languages && navigator.languages[0]) || navigator.language || "").toLowerCase().indexOf("de") === 0;
+      var TXT = de ? { load: "Lädt …", err: "Fehler beim Laden: ", fs: "Vollbild" }
+                   : { load: "Loading …", err: "Loading failed: ", fs: "Fullscreen" };
+      document.documentElement.lang = de ? "de" : "en";
+      msg.textContent = TXT.load;
+      fsBtn.textContent = "⛶ " + TXT.fs;
+      fsBtn.title = TXT.fs;
 
       var buildUrl = "Build";
       var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
@@ -90,7 +99,7 @@
           }
           canvas.focus();
         }).catch(function (e) {
-          msg.textContent = "Fehler beim Laden: " + e;
+          msg.textContent = TXT.err + e;
           msg.style.color = "#ff7766";
         });
       };

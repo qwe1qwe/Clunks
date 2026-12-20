@@ -100,7 +100,21 @@ namespace Clunks
             DrillTime = c.W(WeaponId.Drill).fuse;
         }
 
-        public const int MaxTeams = 6;
+        public const int MaxTeams = 16;
+
+        // Kisten (keine Waffen, nutzen aber die Geschoss-Liste)
+        public const WeaponId CrateWeapon = (WeaponId)250;
+        public const WeaponId CrateHealth = (WeaponId)251;
+        public static bool IsCrate(WeaponId k) => k == CrateWeapon || k == CrateHealth;
+
+        // Lobby-Punkte
+        public const int PtsPerDamage = 1;        // pro HP Schaden an Gegnern
+        public const int PtsPerKill = 30;         // pro zerstörter gegnerischer Figur
+        public const int PtsWin = 100;            // Sieg
+        public const int PtsPerSelfDamage = -1;   // pro HP Schaden am eigenen Team
+        public const int PtsPerTeamKill = -30;    // pro eigener Figur, die man selbst erledigt
+        public const int PtsPerSurvivor = 10;     // pro überlebender Figur
+        public const int PtsPerCrate = 5;         // pro eingesammelter Kiste
         public const float SimHz = 60f;
         public const float SnapHz = 20f;
 
@@ -165,7 +179,41 @@ namespace Clunks
             new Color32(240, 80, 200, 255),
             new Color32(255, 220, 60, 255),
             new Color32(170, 120, 255, 255),
+            new Color32(255, 80, 70, 255),
+            new Color32(60, 230, 180, 255),
+            new Color32(240, 240, 240, 255),
+            new Color32(110, 130, 255, 255),
+            new Color32(255, 170, 200, 255),
+            new Color32(190, 150, 90, 255),
+            new Color32(200, 255, 120, 255),
+            new Color32(255, 200, 120, 255),
+            new Color32(120, 200, 255, 255),
+            new Color32(150, 150, 165, 255),
         };
+
+        // ---------------- Robo-Werkstatt (Aussehen der Figuren) ----------------
+        public static readonly string[] LookHeads = { "Kasten", "Kuppel", "Röhre", "Eimer", "Schädel" };
+        public static readonly string[] LookEyes = { "Visier", "Kulleraugen", "Zyklop", "Böse", "Brille", "Herzchen" };
+        public static readonly string[] LookHats = { "Kein Hut", "Zylinder", "Bauhelm", "Krone", "Partyhut", "Cowboyhut", "Pudelmütze", "Kochtopf", "Wikingerhelm", "Propellermütze", "Heiligenschein" };
+        public static readonly string[] LookAntennas = { "Kugel", "Keine", "Doppelt", "Blinklicht" };
+        public static readonly string[] LookDecals = { "Kein Aufkleber", "Streifen", "Stern", "Totenkopf", "Flammen", "Herz", "Schachbrett" };
+        public static int LookCount(int part)
+        {
+            switch (part)
+            {
+                case 0: return LookHeads.Length;
+                case 1: return LookEyes.Length;
+                case 2: return LookHats.Length;
+                case 3: return LookAntennas.Length;
+                default: return LookDecals.Length;
+            }
+        }
+        public static string LookName(int part, int v)
+        {
+            var a = part == 0 ? LookHeads : part == 1 ? LookEyes : part == 2 ? LookHats : part == 3 ? LookAntennas : LookDecals;
+            return a[Mathf.Clamp(v, 0, a.Length - 1)];
+        }
+        public static readonly string[] LookParts = { "Kopf", "Augen", "Hut", "Antenne", "Aufkleber" };
 
         public static readonly string[] BotNames =
         {

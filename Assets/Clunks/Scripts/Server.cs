@@ -79,15 +79,29 @@ namespace Clunks
             while (LobbyTeams.Exists(t => t.Id == id)) id++;
             byte color = 0;
             while (LobbyTeams.Exists(t => t.ColorIdx == color)) color++;
-            LobbyTeams.Add(new TeamState
+            var nt = new TeamState
             {
                 Id = id,
                 Owner = owner,
                 Name = MsgIO.Clean(name),
                 ColorIdx = color,
                 Gear = (GearId)FirstAllowedGear(LobbyTeams.Count % Defs.Gears.Length)
-            });
+            };
+            nt.AddMember(owner, MsgIO.Clean(name));
+            LobbyTeams.Add(nt);
             return true;
+        }
+
+        /// <summary>Entfernt einen Netzwerk-Spieler aus allen Lobby-Teams; leere Teams verschwinden.</summary>
+        void LeaveLobbyTeams(ulong id)
+        {
+            foreach (var t in LobbyTeams)
+            {
+                for (int i = t.MemberIds.Count - 1; i >= 0; i--)
+                    if (t.MemberIds[i] == id) { t.MemberIds.RemoveAt(i); t.MemberNames.RemoveAt(i); }
+                if (t.Owner == id && t.MemberIds.Count > 0) t.Owner = t.MemberIds[0];
+            }
+            LobbyTeams.RemoveAll(t => t.MemberIds.Count == 0);
         }
 
         public void BroadcastLobby()
@@ -109,6 +123,10 @@ namespace Clunks
                     w.Write(t.Name);
                     w.Write(t.ColorIdx);
                     w.Write((byte)t.Gear);
+                    t.WriteMembers(w);
+                    t.WriteLook(w);
+                    w.Write(t.LobbyPoints);
+                    w.Write((short)t.LobbyWins);
                 }
             });
         }
@@ -121,12 +139,21 @@ namespace Clunks
         public void OnClientDisconnected(ulong id)
         {
             Players.Remove(id);
-            LobbyTeams.RemoveAll(t => t.Owner == id);
+            LeaveLobbyTeams(id);
             if (World != null)
             {
                 foreach (var t in World.Teams)
                 {
-                    if (t.Owner != id) continue;
+                    if (!t.HasMember(id)) continue;
+                    // Team spielt weiter, solange noch ein Mitspieler verbunden ist
+                    bool anyLeft = false;
+                    foreach (var m in t.MemberIds) if (m != id && net.IsConnected(m)) { anyLeft = true; break; }
+                    if (anyLeft)
+                    {
+                        var act = World.ActiveTeam;
+                        if (act != null && act.Id == t.Id && t.CurrentId == id && World.Phase != Phase.GameOver) EnterSettle();
+                        continue;
+                    }
                     t.Connected = false;
                     foreach (var b in World.Bots)
                         if (b.Team == t.Id && b.Alive) { b.Alive = false; b.Hp = 0; }
@@ -152,7 +179,7 @@ namespace Clunks
                         {
                             string name = MsgIO.Clean(r.ReadString());
                             Players[sender] = name;
-                            if (!LobbyTeams.Exists(t => t.Owner == sender)) AddTeam(sender, name);
+                            if (!LobbyTeams.Exists(t => t.HasMember(sender))) AddTeam(sender, name);
                             BroadcastLobby();
                             if (InMatch) net.SendToClient(sender, MsgIO.Build(MsgType.MatchStart, World.WriteStart));
                             break;
@@ -162,7 +189,7 @@ namespace Clunks
                             byte id = r.ReadByte();
                             byte gear = r.ReadByte();
                             var t = LobbyTeams.Find(x => x.Id == id);
-                            if (t != null && t.Owner == sender && gear < Defs.Gears.Length && Cfg.GearAllowed(gear))
+                            if (t != null && t.HasMember(sender) && gear < Defs.Gears.Length && Cfg.GearAllowed(gear))
                             {
                                 t.Gear = (GearId)gear;
                                 BroadcastLobby();
@@ -173,6 +200,43 @@ namespace Clunks
                         {
                             string name = r.ReadString();
                             if (fromHost && !InMatch && AddTeam(sender, name)) BroadcastLobby();
+                            break;
+                        }
+                        case MsgType.JoinTeam:
+                        {
+                            byte id = r.ReadByte();
+                            if (InMatch || fromHost) break;      // Host-Gerät nutzt AddLocalMember
+                            string name = Players.TryGetValue(sender, out var pn) ? pn : "Spieler";
+                            var target = LobbyTeams.Find(x => x.Id == id);
+                            if (id != 255 && (target == null || target.HasMember(sender))) break;
+                            LeaveLobbyTeams(sender);
+                            if (id == 255 || !LobbyTeams.Contains(target)) AddTeam(sender, name);
+                            else target.AddMember(sender, name);
+                            BroadcastLobby();
+                            break;
+                        }
+                        case MsgType.SetLook:
+                        {
+                            byte id = r.ReadByte();
+                            var look = r.ReadBytes(5);
+                            var t = LobbyTeams.Find(x => x.Id == id);
+                            if (t != null && !InMatch && (fromHost || t.HasMember(sender)) && look.Length == 5)
+                            {
+                                for (int i = 0; i < 5; i++) t.Look[i] = (byte)Mathf.Clamp(look[i], 0, Defs.LookCount(i) - 1);
+                                BroadcastLobby();
+                            }
+                            break;
+                        }
+                        case MsgType.AddLocalMember:
+                        {
+                            byte id = r.ReadByte();
+                            string name = MsgIO.Clean(r.ReadString());
+                            var t = LobbyTeams.Find(x => x.Id == id);
+                            if (fromHost && !InMatch && t != null && name.Length > 0 && t.MemberIds.Count < 16)
+                            {
+                                t.AddMember(sender, name);
+                                BroadcastLobby();
+                            }
                             break;
                         }
                         case MsgType.RemoveTeam:
@@ -254,7 +318,7 @@ namespace Clunks
         {
             if (World == null) return false;
             var t = World.ActiveTeam;
-            return t != null && t.Owner == sender;
+            return t != null && t.CurrentId == sender;
         }
 
         void ApplyInput(sbyte mv, sbyte aim, bool fire, bool hasAbs, float abs, sbyte fac)
@@ -312,6 +376,10 @@ namespace Clunks
                     Connected = net.IsConnected(lt.Owner),
                     Ammo = new int[Defs.WeaponCount]
                 };
+                System.Array.Copy(lt.Look, t.Look, 5);
+                t.MemberIds.AddRange(lt.MemberIds);
+                t.MemberNames.AddRange(lt.MemberNames);
+                foreach (var m in t.MemberIds) if (net.IsConnected(m)) { t.Connected = true; break; }
                 for (int i = 0; i < t.Ammo.Length; i++) t.Ammo[i] = Defs.StartAmmo((WeaponId)i, t.Gear, null);
                 w.Teams.Add(t);
             }
@@ -346,6 +414,10 @@ namespace Clunks
             Terrain = terrain;
             lastTeamIdx = rng.Next(w.Teams.Count) - 1;
             nextProj = 1;
+            stats.Clear();
+            foreach (var t in w.Teams) stats[t.Id] = new TeamStats();
+            scored = false;
+            SpawnMapBarrels(terrain, used);
             roundTurnsLeft = 0;
             roseThisRound = false;
             ResetInput();
@@ -417,6 +489,7 @@ namespace Clunks
         {
             var w = World;
             simTime += dt;
+            if (w.Phase == Phase.GameOver && !scored) FinishScoring();
             var a = w.Active;
             bool control = a != null && a.Alive && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat);
 
@@ -546,6 +619,7 @@ namespace Clunks
                         settleWait = 1.2f;
                         return;
                     }
+                    CountDeath(b);
                     b.Alive = false;
                     b.Hp = 0f;
                     b.Sunk = false;
@@ -617,7 +691,24 @@ namespace Clunks
                 return;
             }
 
+            // nächster Mitspieler im Team ist dran (getrennte überspringen)
+            int mc = nextTeam.MemberIds.Count;
+            if (mc > 0)
+            {
+                for (int k = 0; k < mc; k++)
+                {
+                    int idx = (nextTeam.MemberTurns + k) % mc;
+                    if (net.IsConnected(nextTeam.MemberIds[idx]))
+                    {
+                        nextTeam.CurMember = (byte)idx;
+                        nextTeam.MemberTurns = idx + 1;
+                        break;
+                    }
+                }
+            }
+
             w.TurnNumber++;
+            MaybeSpawnCrate();
             if (roundTurnsLeft <= 0)
             {
                 // neue Runde: jedes noch lebende Team kommt einmal dran
@@ -1421,6 +1512,7 @@ namespace Clunks
                 {
                     // nicht sofort weg: treibt in der Säure und explodiert später im Fokus
                     b.Sunk = true;
+                    if (b.KilledBy < 0 && w.ActiveTeam != null) b.KilledBy = w.ActiveTeam.Id;
                     b.Hp = 0f;
                     b.Vel = Vector2.zero;
                     b.Pos.y = w.AcidLevel - R * 0.3f;
@@ -1562,6 +1654,10 @@ namespace Clunks
                             if (p.Fuse <= 0f) explode = true;
                         }
                         if (!explode) MoveBounce(p, dt, 0.15f);
+                        break;
+                    case Defs.CrateWeapon:
+                    case Defs.CrateHealth:
+                        if (StepCrate(p, dt)) { w.Projs.RemoveAt(i); continue; }
                         break;
                     default:
                         if (Defs.IsCustom((int)p.Kind)) explode = StepCustom(p, dt);
@@ -1720,6 +1816,212 @@ namespace Clunks
             }
         }
 
+        // =====================================================================
+        // Fässer, Kisten, Punkte
+        // =====================================================================
+
+        class TeamStats
+        {
+            public int Damage, SelfDamage, Kills, TeamKills, Lost, Drowned, Crates;
+        }
+
+        readonly Dictionary<byte, TeamStats> stats = new Dictionary<byte, TeamStats>();
+        bool scored;
+
+        TeamStats Stat(int team) => stats.TryGetValue((byte)team, out var s) ? s : null;
+
+        ProjState NewLooseProj(WeaponId kind, Vector2 pos)
+        {
+            var ps = new ProjState { Id = nextProj++, Kind = kind, Pos = pos, Vel = Vector2.zero, Team = 255, OwnerBot = -1 };
+            World.Projs.Add(ps);
+            return ps;
+        }
+
+        /// <summary>Ein paar Explosionsfässer liegen schon zu Beginn auf der Karte.</summary>
+        void SpawnMapBarrels(ScrapTerrain t, List<Vector2> used)
+        {
+            float sizeF = Defs.MapW / 2400f;
+            int n = Mathf.RoundToInt((4 + rng.Next(3)) * sizeF * Defs.Cfg.map.barrels);
+            for (int k = 0; k < n; k++)
+            {
+                for (int tries = 0; tries < 60; tries++)
+                {
+                    int x = rng.Next(120, Defs.MapW - 120);
+                    t.FloorsAt(x, floors, 22);
+                    if (floors.Count == 0) continue;
+                    int y = floors[rng.Next(floors.Count)] + 7;
+                    if (y < Defs.AcidStart + 50) continue;
+                    var pos = new Vector2(x, y);
+                    bool free = true;
+                    foreach (var u in used) if (Vector2.Distance(u, pos) < 60f) { free = false; break; }
+                    if (!free) continue;
+                    used.Add(pos);
+                    var b = NewLooseProj(WeaponId.Barrel, pos);
+                    b.Resting = true;
+                    break;
+                }
+            }
+        }
+
+        /// <summary>Zu Beginn eines Zugs fällt manchmal eine Versorgungs- oder Erste-Hilfe-Kiste.</summary>
+        void MaybeSpawnCrate()
+        {
+            var w = World;
+            if (rng.NextDouble() >= Defs.Cfg.crateChance) return;
+            int crates = 0;
+            foreach (var p in w.Projs) if (Defs.IsCrate(p.Kind)) crates++;
+            if (crates >= 5) return;
+
+            for (int tries = 0; tries < 80; tries++)
+            {
+                int x = rng.Next(100, Defs.MapW - 100);
+                Terrain.FloorsAt(x, floors, 34);
+                if (floors.Count == 0) continue;
+                int floor = floors[rng.Next(floors.Count)];
+                if (floor < w.AcidLevel + 40) continue;   // nie über der Säure
+                // Platz über dem Boden messen (Höhlendecken!) und darunter starten
+                int head = 0;
+                while (head < 320 && floor + head < Defs.MapH + 200 && !Terrain.SolidAt(new Vector2(x, floor + head))) head++;
+                if (head < 40) continue;
+                int y = floor + Mathf.Min(head - 14, 120 + rng.Next(160));
+                var c = NewLooseProj(rng.NextDouble() < 0.55 ? Defs.CrateWeapon : Defs.CrateHealth, new Vector2(x, y));
+                c.Vel = new Vector2(0f, -40f);
+                Emit(MsgIO.Build(MsgType.EvCrate, wr => wr.WriteV2(c.Pos)));
+                return;
+            }
+        }
+
+        /// <summary>Kiste: fällt am Fallschirm, landet, wird von Figuren eingesammelt. true = entfernen.</summary>
+        bool StepCrate(ProjState p, float dt)
+        {
+            var w = World;
+            if (!p.Resting)
+            {
+                MoveBounce(p, dt, 0.1f, Defs.Gravity * 0.5f, 0f);
+                if (p.Vel.y < -70f) p.Vel.y = -70f;   // Fallschirm
+                p.Vel.x *= 1f - dt * 2f;
+            }
+            else if (!Terrain.SolidAt(p.Pos + new Vector2(0f, -4f))) p.Resting = false;
+
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b.Sunk || b.Hp <= 0f) continue;
+                if ((b.Pos - p.Pos).sqrMagnitude > (R + 10f) * (R + 10f)) continue;
+                var t = w.Team(b.Team);
+                var st = Stat(b.Team);
+                if (st != null) st.Crates++;
+                if (p.Kind == Defs.CrateHealth)
+                {
+                    float before = b.Hp;
+                    b.Hp = Mathf.Min(b.MaxHp, b.Hp + Defs.Cfg.crateHeal);
+                    int healed = Mathf.RoundToInt(b.Hp - before);
+                    if (healed > 0) EmitDamage(b, -healed);
+                    EmitPickup(p.Pos, "Erste Hilfe +" + healed);
+                }
+                else
+                {
+                    // zufällige begrenzte Waffe (eingeschaltet), +1 bzw. +2 Munition
+                    var pool = new List<int>();
+                    for (int i = 0; i < Defs.WeaponCount; i++)
+                        if (w.WeaponEnabled != null && i < w.WeaponEnabled.Length && w.WeaponEnabled[i] && t.Ammo[i] >= 0) pool.Add(i);
+                    if (pool.Count == 0) { EmitPickup(p.Pos, "Leere Kiste!"); return true; }
+                    int wi = pool[rng.Next(pool.Count)];
+                    int add = rng.NextDouble() < 0.3 ? 2 : 1;
+                    t.Ammo[wi] = Mathf.Min(99, t.Ammo[wi] + add);
+                    EmitPickup(p.Pos, "+" + add + " " + Defs.Def(wi).Name);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        void EmitPickup(Vector2 pos, string text)
+        {
+            Emit(MsgIO.Build(MsgType.EvPickup, wr => { wr.WriteV2(pos); wr.Write(text ?? ""); }));
+        }
+
+        void CountDeath(BotState b)
+        {
+            var own = Stat(b.Team);
+            if (own != null) { own.Lost++; if (b.Sunk) own.Drowned++; }
+            if (b.KilledBy < 0) return;
+            if (b.KilledBy == b.Team) { if (own != null) own.TeamKills++; }
+            else { var k = Stat(b.KilledBy); if (k != null) k.Kills++; }
+        }
+
+        /// <summary>Punkte-Abrechnung am Ende eines Matches: an alle schicken und zur Lobby-Summe addieren.</summary>
+        void FinishScoring()
+        {
+            scored = true;
+            var w = World;
+            var rows = new List<(TeamState t, TeamStats s, int surv, bool win, int total)>();
+            foreach (var t in w.Teams)
+            {
+                var s = Stat(t.Id) ?? new TeamStats();
+                int surv = 0;
+                foreach (var b in w.Bots) if (b.Team == t.Id && b.Alive && !b.Sunk) surv++;
+                bool win = w.Winner == t.Id;
+                int total = s.Damage * Defs.PtsPerDamage + s.Kills * Defs.PtsPerKill + (win ? Defs.PtsWin : 0)
+                          + s.SelfDamage * Defs.PtsPerSelfDamage + s.TeamKills * Defs.PtsPerTeamKill
+                          + surv * Defs.PtsPerSurvivor + s.Crates * Defs.PtsPerCrate;
+                rows.Add((t, s, surv, win, total));
+                var lt = LobbyTeams.Find(x => x.Id == t.Id);
+                if (lt != null) { lt.LobbyPoints += total; if (win) lt.LobbyWins++; }
+            }
+
+            // Titel
+            var titles = new List<(string title, string desc, TeamState t)>();
+            void Best(string title, string unit, System.Func<(TeamState t, TeamStats s, int surv, bool win, int total), int> val, int min = 1)
+            {
+                int best = int.MinValue; TeamState bt = null; bool tie = false;
+                foreach (var r in rows)
+                {
+                    int v = val(r);
+                    if (v > best) { best = v; bt = r.t; tie = false; }
+                    else if (v == best) tie = true;
+                }
+                if (bt != null && best >= min && !tie) titles.Add((title, best + unit, bt));
+            }
+            Best("Scharfschütze", " Schaden", r => r.s.Damage);
+            Best("Terminator", " Abschüsse", r => r.s.Kills);
+            Best("Eigentor-König", " Eigenschaden", r => r.s.SelfDamage);
+            Best("Säure-Taucher", " ertrunken", r => r.s.Drowned);
+            Best("Kistenjäger", " Kisten", r => r.s.Crates);
+            Best("Unkaputtbar", " überlebt", r => r.surv);
+            foreach (var r in rows)
+                if (r.s.Damage == 0 && rows.Count > 1) { titles.Add(("Pazifist", "0 Schaden", r.t)); break; }
+
+            Emit(MsgIO.Build(MsgType.EvMatchResult, wr =>
+            {
+                wr.Write((byte)rows.Count);
+                foreach (var r in rows)
+                {
+                    var lt = LobbyTeams.Find(x => x.Id == r.t.Id);
+                    wr.Write(r.t.ColorIdx);
+                    wr.Write(r.t.Name ?? "");
+                    wr.Write((short)r.s.Damage);
+                    wr.Write((short)r.s.Kills);
+                    wr.Write((short)r.s.SelfDamage);
+                    wr.Write((short)r.s.TeamKills);
+                    wr.Write((short)r.surv);
+                    wr.Write((short)r.s.Crates);
+                    wr.Write(r.win);
+                    wr.Write(r.total);
+                    wr.Write(lt != null ? lt.LobbyPoints : r.total);
+                    wr.Write((short)(lt != null ? lt.LobbyWins : (r.win ? 1 : 0)));
+                }
+                wr.Write((byte)titles.Count);
+                foreach (var tt in titles)
+                {
+                    wr.Write(tt.title);
+                    wr.Write(tt.desc);
+                    wr.Write(tt.t.Name ?? "");
+                    wr.Write(tt.t.ColorIdx);
+                }
+            }));
+            BroadcastLobby();
+        }
+
         void Explode(Vector2 p, int r, float dmg, byte style)
         {
             var w = World;
@@ -1757,10 +2059,16 @@ namespace Clunks
                 }
             }
 
+            List<ProjState> brokenCrates = null;
             foreach (var pr in w.Projs)
             {
                 float d = Vector2.Distance(pr.Pos, p);
                 if (d >= r + 14f) continue;
+                if (Defs.IsCrate(pr.Kind) && style != 4 && style != 5 && r > 0)
+                {
+                    (brokenCrates ?? (brokenCrates = new List<ProjState>())).Add(pr);
+                    continue;
+                }
                 if (pr.Kind == WeaponId.Mine)
                 {
                     pr.Armed = true;
@@ -1778,13 +2086,26 @@ namespace Clunks
                     pr.Vel += dir * 220f;
                 }
             }
+            if (brokenCrates != null)
+                foreach (var c in brokenCrates)
+                {
+                    w.Projs.Remove(c);
+                    EmitPickup(c.Pos, c.Kind == Defs.CrateHealth ? "Kiste kaputt!" : "Kiste kaputt!");
+                }
         }
 
         void Damage(BotState b, int amount)
         {
             if (amount > 0) amount = Mathf.RoundToInt(amount * Defs.Cfg.damage);
             if (!b.Alive || b.Sunk || amount == 0) return;
+            var at = World.ActiveTeam;
+            if (amount > 0 && at != null && stats.TryGetValue(at.Id, out var st))
+            {
+                int real = Mathf.Min(amount, Mathf.Max(0, Mathf.CeilToInt(b.Hp)));
+                if (at.Id == b.Team) st.SelfDamage += real; else st.Damage += real;
+            }
             b.Hp -= amount;
+            if (b.Hp <= 0f && b.KilledBy < 0 && at != null) b.KilledBy = at.Id;
             EmitDamage(b, amount);
             var w = World;
             if (amount > 0 && b.Id == w.ActiveBot && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat))

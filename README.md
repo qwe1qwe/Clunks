@@ -23,10 +23,11 @@ Gespielt wird im LAN, online per Code (PC und Handy gemischt) oder per Hot-Seat 
 |---|---|
 | **Online** | *Online-Spiel hosten* erzeugt einen Code (z. B. `K7Q2XP`). Die anderen geben ihn unter *Online → Beitreten* ein. Das läuft über Unity Relay, also ohne eigenen Server und ohne Portfreigabe (Einrichtung siehe unten). |
 | **LAN-Party** | Ein Gerät wählt *LAN-Spiel hosten*. Die anderen wählen *LAN-Spiele suchen* (UDP-Broadcast) oder *IP direkt*. |
-| **Hot-Seat** | *Lokal (Hot-Seat)*: komplett offline, ganz ohne Netzwerk, also auch im Browser. Bis zu 6 Teams teilen sich ein Gerät. |
+| **Hot-Seat** | *Lokal (Hot-Seat)*: komplett offline, ganz ohne Netzwerk, also auch im Browser. Bis zu 16 Teams teilen sich ein Gerät. |
 | **Browser** | WebGL-Build: Online per Code und Hot-Seat funktionieren. LAN-Suche und direkte IP gehen im Browser technisch nicht. |
 | **Gemischt** | Der Host kann zusätzlich lokale Teams anlegen, während andere per LAN mitspielen. |
 | **Zuschauer** | Wer während eines Matches beitritt, schaut zu und spielt ab der nächsten Runde mit. |
+| **Gemeinsames Team** | Mehrere Spieler können ein Team teilen und wechseln sich Zug für Zug ab. Online/LAN: in der Lobby bei einem Team auf *Beitreten* (zurück mit *Eigenes Team*). Am selben Gerät: Namen eintippen und beim Team auf *+ Spieler*. |
 
 Ports: **UDP 7777** (Spiel) und **UDP 47777** (LAN-Suche). Beim ersten Hosten unter Windows
 die Firewall-Abfrage bestätigen.
@@ -191,6 +192,36 @@ Im Browser gibt es **Online per Code** (Relay über WebSockets) und **Hot-Seat**
 Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffnet die Spielseite mit `?join=CODE`, Mitspieler treten damit direkt bei. Wer zum ersten Mal kommt, bekommt einen kleinen Dialog mit Namensfeld, „Beitreten“ und „Abbrechen“.
 
 **Streamer-freundlich:** Der Online-Code ist in der Lobby verdeckt und lässt sich per Klick auf „Zeigen“ einblenden. Kopieren geht auch verdeckt. Wer per Link beitritt, bei dem verschwindet `?join=…` sofort aus der Adresszeile, und auch beim Verbinden wird der Code nirgends angezeigt. Die Seite nutzt die eigene Vorlage `Assets/WebGLTemplates/Clunks` (Vollbild, dunkelgrauer Hintergrund, Vollbild-Knopf).
+
+## Punkte, Titel und Kisten
+
+- **Bis zu 16 Teams** pro Lobby, online, im LAN oder im Hot-Seat.
+- **Lobby-Punkte:** Nach jedem Match rechnet der Host ab:
+  - Schaden an Gegnern +1 pro HP, Abschuss +30, Sieg +100, jede überlebende Figur +10, eingesammelte Kiste +5.
+  - Eigenschaden −1 pro HP, eigene Figur selbst erledigt −30.
+  - Die Aufschlüsselung erscheint am Spielende und im Lobby-Tab **Punkte**, zusammen mit der Gesamtwertung aller Matches dieser Lobby.
+- **Titel:** Scharfschütze (meister Schaden), Terminator (meiste Abschüsse), Eigentor-König, Säure-Taucher, Kistenjäger, Unkaputtbar und Pazifist.
+- **Explosionsfässer** liegen schon zu Beginn auf der Karte. Die Menge steht im Mod-Abschnitt *Karte* (`barrels`, 0 = keine).
+- **Versorgungs- und Erste-Hilfe-Kisten** fallen zu Beginn mancher Züge am Fallschirm herab:
+  - Sie landen nie über der Säure, auch nicht in Höhlen unter der Decke.
+  - Einsammeln geht durch Hinlaufen. Versorgung gibt +1 oder +2 Munition für eine zufällige Waffe, Erste Hilfe +30 HP.
+  - Explosionen zerstören Kisten.
+  - Chance und Heilung stehen im Abschnitt *Regeln* (`crateChance`, `crateHeal`).
+
+## Robo-Werkstatt
+
+Im Lobby-Tab *Teams* öffnet **Robo-Werkstatt** beim eigenen Team einen Baukasten mit Vorschau. Aus fertigen Teilen setzt du das Aussehen aller deiner Figuren zusammen:
+- **Kopf:** Kasten, Kuppel, Röhre, Eimer, Schädel
+- **Augen:** Visier, Kulleraugen, Zyklop, Böse, Brille, Herzchen
+- **Hut:** Zylinder, Bauhelm, Krone, Partyhut, Cowboyhut, Pudelmütze, Kochtopf, Wikingerhelm, Propellermütze, Heiligenschein
+- **Antenne:** Kugel, keine, doppelt, Blinklicht
+- **Aufkleber:** Streifen, Stern, Totenkopf, Flammen, Herz, Schachbrett
+
+„Zufällig“ würfelt ein Aussehen aus. Das Spiel merkt sich das Design und setzt es in der nächsten Lobby automatisch wieder ein.
+
+## Sprache
+
+Clunks gibt es auf **Deutsch und Englisch**. Standardmäßig richtet sich die Sprache nach dem Browser bzw. dem System: Deutsch bei deutscher Einstellung, sonst Englisch. Im Hauptmenü schaltet der Knopf **„Sprache“** zwischen *automatisch*, *Deutsch* und *English* um. Die Wahl bleibt gespeichert. Die Übersetzungen stehen in `Assets/Clunks/Scripts/Loc.cs`.
 
 ## Ton
 

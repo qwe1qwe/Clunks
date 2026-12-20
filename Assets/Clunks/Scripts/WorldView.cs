@@ -15,7 +15,8 @@ namespace Clunks
         {
             public GameObject Root;
             public Transform Flip, Body, Arm;
-            public SpriteRenderer BodySr, TipSr, ArmSr, Chute;
+            public SpriteRenderer BodySr, TipSr, ArmSr, Chute, Tip2;
+            public bool Blink;
             public int ArmIcon = -2;
             public Vector2 Pos, LastPos;
             public bool Init;
@@ -153,10 +154,26 @@ namespace Clunks
 
             v.BodySr = Spr(v.Flip, "Body", ProcTex.BotBody, new Vector3(0f, 5f * u, 0f), 11, tc);
             v.Body = v.BodySr.transform;
-            Spr(v.Body, "Head", ProcTex.BotHead, new Vector3(1f * u, 8.5f * u, 0f), 12, Color.white);
-            Spr(v.Body, "Antenna", ProcTex.White, new Vector3(-3f * u, 13f * u, 0f), 9, new Color(0.6f, 0.6f, 0.65f), new Vector3(0.07f, 0.4f, 1f));
-            v.TipSr = Spr(v.Body, "Tip", ProcTex.SoftCircle, new Vector3(-3f * u, 16.5f * u, 0f), 13, tc, Vector3.one * 0.35f);
-            var arm = Spr(v.Body, "Arm", ProcTex.BotArm, new Vector3(2f * u, 0f, 0f), 13, Color.white);
+            // Robo-Werkstatt: Aufkleber, Kopf, Augen, Hut, Antenne
+            var look = team != null ? team.Look : new byte[5];
+            var decal = ProcTex.RoboDecal(look[4]);
+            if (decal != null) Spr(v.Body, "Decal", decal, Vector3.zero, 12, Color.white);
+            Spr(v.Body, "Head", ProcTex.RoboHead(look[0], tc), new Vector3(1f * u, 8.5f * u, 0f), 13, Color.white);
+            Spr(v.Body, "Eyes", ProcTex.RoboEyes(look[1]), new Vector3(2.5f * u, 8f * u, 0f), 14, Color.white);
+            var hat = ProcTex.RoboHat(look[2], tc);
+            if (hat != null) Spr(v.Body, "Hat", hat, new Vector3(1f * u, ProcTex.HatBaseY(look[0], look[2]) * u, 0f), 15, Color.white);
+            if (look[3] != 1)
+            {
+                Spr(v.Body, "Antenna", ProcTex.White, new Vector3(-3f * u, 13f * u, 0f), 9, new Color(0.6f, 0.6f, 0.65f), new Vector3(0.07f, 0.4f, 1f));
+                v.TipSr = Spr(v.Body, "Tip", ProcTex.SoftCircle, new Vector3(-3f * u, 16.5f * u, 0f), 13, tc, Vector3.one * 0.35f);
+                if (look[3] == 2)
+                {
+                    Spr(v.Body, "Antenna2", ProcTex.White, new Vector3(4f * u, 13f * u, 0f), 9, new Color(0.6f, 0.6f, 0.65f), new Vector3(0.07f, 0.4f, 1f));
+                    v.Tip2 = Spr(v.Body, "Tip2", ProcTex.SoftCircle, new Vector3(4f * u, 16.5f * u, 0f), 13, tc, Vector3.one * 0.35f);
+                }
+                v.Blink = look[3] == 3;
+            }
+            var arm = Spr(v.Body, "Arm", ProcTex.BotArm, new Vector3(2f * u, 0f, 0f), 16, Color.white);
             v.Arm = arm.transform;
             v.ArmSr = arm;
             // Fallschirm (nur sichtbar, wenn er offen ist)
@@ -191,6 +208,11 @@ namespace Clunks
                     break;
                 case WeaponId.Barrel:
                     v.Sr = Spr(v.Go.transform, "s", ProcTex.Barrel, Vector3.zero, 15, Color.white);
+                    break;
+                case Defs.CrateWeapon:
+                case Defs.CrateHealth:
+                    v.Sr = Spr(v.Go.transform, "s", p.Kind == Defs.CrateHealth ? ProcTex.CrateHealth : ProcTex.CrateWeapon, Vector3.zero, 15, Color.white);
+                    v.Light = Spr(v.Go.transform, "chute", ProcTex.Canopy, new Vector3(0f, 0.45f, 0f), 14, new Color(1f, 0.95f, 0.85f), Vector3.one * 0.8f);
                     break;
                 default:
                     if (Defs.IsCustom((int)p.Kind))
@@ -254,7 +276,12 @@ namespace Clunks
                 Color tc = team != null ? (Color)team.Color : Color.white;
                 bool isActive = active != null && b.Id == active.Id;
                 float pulse = isActive ? 0.6f + 0.4f * Mathf.Sin(time * 8f) : 0.55f;
-                v.TipSr.color = new Color(tc.r, tc.g, tc.b, pulse);
+                if (v.TipSr != null)
+                {
+                    if (v.Blink) v.TipSr.color = Mathf.Repeat(time * 2.5f + i * 0.37f, 1f) < 0.5f ? new Color(1f, 0.15f, 0.1f, 1f) : new Color(0.4f, 0.05f, 0.05f, 0.6f);
+                    else v.TipSr.color = new Color(tc.r, tc.g, tc.b, pulse);
+                }
+                if (v.Tip2 != null) v.Tip2.color = new Color(tc.r, tc.g, tc.b, pulse);
                 v.Root.transform.rotation = Quaternion.Euler(0f, 0f, b.Grounded ? 0f : Mathf.Clamp(-b.Vel.x * 0.05f, -25f, 25f));
                 if (v.Chute != null) v.Chute.enabled = !b.Grounded && !b.Sunk && b.Vel.y < -100f;
             }
@@ -375,7 +402,12 @@ namespace Clunks
                         float rate = p.Triggered ? 12f : p.Armed ? 1.5f : 0f;
                         pv.Light.enabled = rate > 0f && Mathf.Repeat(time * rate, 1f) < 0.5f;
                         break;
+                    case Defs.CrateWeapon:
+                    case Defs.CrateHealth:
+                        pv.Light.enabled = !p.Resting;   // Fallschirm nur im Fall
+                        break;
                 }
+                if (Defs.IsCrate(p.Kind)) continue;   // keine Rauchspur, Kamera folgt nicht
 
                 if (flying && p.Kind != WeaponId.Mine && p.Kind != WeaponId.Barrel)
                 {

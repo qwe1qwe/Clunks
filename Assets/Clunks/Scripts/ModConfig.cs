@@ -151,6 +151,7 @@ namespace Clunks
         public float wrecks = 1f;         // Anzahl Autowracks
         public float girders = 1f;        // Anzahl Stahlträger-Brücken
         public float towers = 1f;         // Anzahl Türme (Canyon) / Tropfsteine (Höhle)
+        public float barrels = 1f;        // Explosionsfässer, die schon auf der Karte liegen (0 = keine)
         public int acidStart = 50;        // Säurepegel zu Beginn (px)
         public int acidRise = 30;         // Anstieg pro Runde im Sudden Death (px)
     }
@@ -175,6 +176,8 @@ namespace Clunks
         public float damage = 1f;          // globaler Schadensfaktor
         public float knockback = 1f;       // globaler Rückstoß-Faktor
         public int startHp = 100;
+        public float crateChance = 0.45f;  // Chance pro Zug, dass eine Versorgungs-/Erste-Hilfe-Kiste fällt
+        public int crateHeal = 30;         // HP aus einer Erste-Hilfe-Kiste
         public MapMod map = new MapMod();
         public WeaponMod[] weapons = new WeaponMod[0];
         public GearMod[] gears = new GearMod[0];
@@ -254,6 +257,9 @@ namespace Clunks
             map.wrecks = Mathf.Clamp(map.wrecks, 0f, 5f);
             map.girders = Mathf.Clamp(map.girders, 0f, 5f);
             map.towers = Mathf.Clamp(map.towers, 0f, 5f);
+            map.barrels = Mathf.Clamp(map.barrels, 0f, 5f);
+            crateChance = Mathf.Clamp01(crateChance);
+            crateHeal = Mathf.Clamp(crateHeal, 1, 200);
             map.acidStart = Mathf.Clamp(map.acidStart, 10, 400);
             map.acidRise = Mathf.Clamp(map.acidRise, 0, 200);
 
@@ -340,6 +346,8 @@ namespace Clunks
         public float damage = 1f;
         public float knockback = 1f;
         public int startHp = 100;
+        public float crateChance = 0.45f;  // Chance pro Zug, dass eine Versorgungs-/Erste-Hilfe-Kiste fällt
+        public int crateHeal = 30;         // HP aus einer Erste-Hilfe-Kiste
     }
 
     [Serializable]
