@@ -1306,14 +1306,21 @@ namespace Clunks
                 a.Grounded = false;
                 Vector2 np = a.Pos + torchDir * step;
                 if (!Terrain.CircleHits(np, R * 0.95f)) { a.Pos = np; torchStuck = 0f; }
-                else torchStuck += dt;
+                else
+                {
+                    // festgefahren: sofort nochmal an der Spitze schneiden statt aufzugeben
+                    float before = torchStuck;
+                    torchStuck += dt;
+                    if (Mathf.FloorToInt(before * 10f) != Mathf.FloorToInt(torchStuck * 10f) || before == 0f)
+                        Explode(a.Pos + torchDir * 7f, Mathf.Max(10, bm.radius + 1), 0f, 4);
+                }
             }
             else
             {
                 StepBot(a, dt, 0); // Schwerkraft wie normal, Brenner läuft weiter
             }
 
-            if (w.TorchTime <= 0f || torchStuck > 0.5f || !a.Alive)
+            if (w.TorchTime <= 0f || torchStuck > 1.2f || !a.Alive)
             {
                 w.TorchTime = 0f;
                 w.Drilling = false;
@@ -1339,8 +1346,7 @@ namespace Clunks
             var gear = w.Team(b.Team).Gear;
             if (b.Grounded) b.ChuteOpen = false;
 
-            int guard = 0;
-            while (Terrain.CircleHits(b.Pos, R) && guard++ < 24) b.Pos.y += 1f;
+            Unstick(b);
 
             bool supported = Terrain.CircleHits(b.Pos + new Vector2(0f, -1.5f), R);
             if (b.Grounded && !supported) { b.Grounded = false; b.Vel = Vector2.zero; }
@@ -1424,6 +1430,40 @@ namespace Clunks
             }
         }
 
+        static readonly Vector2[] UnstickDirs =
+        {
+            new Vector2(0f, 1f), new Vector2(-1f, 0f), new Vector2(1f, 0f),
+            new Vector2(-0.7f, 0.7f), new Vector2(0.7f, 0.7f), new Vector2(0f, -1f),
+            new Vector2(-0.7f, -0.7f), new Vector2(0.7f, -0.7f),
+        };
+
+        /// <summary>
+        /// Steckt eine Figur im Gelände (z. B. nach einem Träger, Explosionsschub oder an einer Decke),
+        /// wird sie zur nächsten freien Stelle geschoben – bevorzugt ein kleines Stück nach oben, sonst
+        /// zur Seite oder nach unten. Früher ging es nur nach oben (bis 24 px), dadurch konnte man sich
+        /// durch Decken „nach oben buggen“.
+        /// </summary>
+        void Unstick(BotState b)
+        {
+            if (!Terrain.CircleHits(b.Pos, R)) return;
+            for (int d = 1; d <= 14; d++)
+            {
+                // nach oben nur kleine Schritte (Stufen/Schrägen), größere Distanzen eher seitlich/unten
+                for (int k = 0; k < UnstickDirs.Length; k++)
+                {
+                    if (k == 0 && d > 8) continue;
+                    Vector2 np = b.Pos + UnstickDirs[k] * d;
+                    if (!Terrain.CircleHits(np, R)) { b.Pos = np; return; }
+                }
+            }
+            // komplett eingeschlossen: Platz freischneiden statt durch Decken zu springen
+            Terrain.Carve(Mathf.RoundToInt(b.Pos.x), Mathf.RoundToInt(b.Pos.y), Mathf.CeilToInt(R + 2f));
+            World.Carves.Add(new Vector3Int(Mathf.RoundToInt(b.Pos.x), Mathf.RoundToInt(b.Pos.y), Mathf.CeilToInt(R + 2f)));
+            int cx = Mathf.RoundToInt(b.Pos.x), cy = Mathf.RoundToInt(b.Pos.y);
+            short rr = (short)Mathf.CeilToInt(R + 2f);
+            Emit(MsgIO.Build(MsgType.EvExplosion, wr => { wr.Write(cx); wr.Write(cy); wr.Write(rr); wr.Write((byte)5); }));
+        }
+
         void Walk(BotState b, int dir, float dist)
         {
             float remaining = dist;
@@ -1434,7 +1474,7 @@ namespace Clunks
                 Vector2 basePos = b.Pos + new Vector2(stepX, 0f);
                 bool ok = false;
                 Vector2 np = basePos;
-                for (int up = 0; up <= 6; up++)
+                for (int up = 0; up <= 4; up++)   // max. 4 px Stufe pro Pixel – steile Wände sind nicht begehbar
                 {
                     np = basePos + new Vector2(0f, up);
                     if (!Terrain.CircleHits(np, R)) { ok = true; break; }
@@ -1637,8 +1677,28 @@ namespace Clunks
                     if (p.Vel.magnitude < 25f) { p.Vel = Vector2.zero; p.Resting = true; }
                     return;
                 }
+                if (BounceOffBot(p, np, Mathf.Max(restitution, 0.3f))) return;
                 p.Pos = np;
             }
+        }
+
+        /// <summary>Springende Geschosse (Granate, Fass, Mine …) prallen an Figuren ab statt durch sie durchzufliegen.</summary>
+        bool BounceOffBot(ProjState p, Vector2 np, float restitution)
+        {
+            const float hitR = R + 3f;
+            foreach (var b in World.Bots)
+            {
+                if (!b.Alive || b.Sunk) continue;
+                if (b.Id == p.OwnerBot && p.Age < 0.25f) continue;
+                Vector2 d = np - b.Pos;
+                if (d.sqrMagnitude >= hitR * hitR) continue;
+                Vector2 n = d.sqrMagnitude > 0.0001f ? d.normalized : Vector2.up;
+                if (Vector2.Dot(p.Vel, n) < 0f) p.Vel = Vector2.Reflect(p.Vel, n) * restitution;
+                if (p.Vel.sqrMagnitude < 40f * 40f) p.Vel += n * 40f;   // nicht auf der Figur liegen bleiben
+                p.Pos = b.Pos + n * (hitR + 0.5f);
+                return true;
+            }
+            return false;
         }
 
         void MoveStick(ProjState p, float dt)
@@ -1655,6 +1715,7 @@ namespace Clunks
                     p.Resting = true;
                     return;
                 }
+                if (BounceOffBot(p, np, 0.3f)) return;
                 p.Pos = np;
             }
         }
@@ -1663,8 +1724,9 @@ namespace Clunks
         {
             var w = World;
             int cx = Mathf.RoundToInt(p.x), cy = Mathf.RoundToInt(p.y);
-            Terrain.Carve(cx, cy, r);
-            w.Carves.Add(new Vector3Int(cx, cy, r));
+            bool cut = style == 4;   // Brenner/Bohrer schneiden auch Stahl
+            Terrain.Carve(cx, cy, r, cut);
+            w.Carves.Add(new Vector3Int(cx, cy, cut ? r + ScrapTerrain.CutSteelFlag : r));
             Emit(MsgIO.Build(MsgType.EvExplosion, wr =>
             {
                 wr.Write(cx);

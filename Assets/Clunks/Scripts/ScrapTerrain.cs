@@ -322,7 +322,17 @@ namespace Clunks
         // ---------------- Zerstörung ----------------
 
         /// <summary>Rein ganzzahlig, damit alle Geräte exakt dasselbe Loch bekommen.</summary>
-        public void Carve(int cx, int cy, int r)
+        /// <summary>Kodierung im Carve-Protokoll: Radius ab diesem Wert = Brenner/Bohrer, der auch Stahl schneidet.</summary>
+        public const int CutSteelFlag = 1000;
+
+        /// <summary>Eintrag aus dem Carve-Protokoll anwenden (z = Radius, ab CutSteelFlag mit Stahlschnitt).</summary>
+        public void CarveEntry(int cx, int cy, int z)
+        {
+            if (z >= CutSteelFlag) Carve(cx, cy, z - CutSteelFlag, true);
+            else Carve(cx, cy, z);
+        }
+
+        public void Carve(int cx, int cy, int r, bool cutSteel = false)
         {
             if (r <= 0) return;
             int r2 = r * r;
@@ -339,7 +349,7 @@ namespace Clunks
                     int i = y * W + x;
                     byte m = Mask[i];
                     if (m == 0) continue;
-                    bool remove = d2 <= r2 && (m != 2 || d2 <= rm2);
+                    bool remove = d2 <= r2 && (m != 2 || cutSteel || d2 <= rm2);
                     if (remove) Mask[i] = 0;
                     else if (visual)
                     {

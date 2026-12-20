@@ -33,7 +33,7 @@ namespace Clunks
         string playerName = "Schrotti";
         string joinIp = "192.168.";
         string status = "";
-        string localName2 = "Spieler 2";
+        string localName2 = "";
         string connectTarget = "";
         string localIps = "";
         string joinCode = "";        // Online: Code zum Beitreten
@@ -245,7 +245,7 @@ namespace Clunks
                 // Hot-Seat braucht kein Netzwerk – läuft so auch im Browser
                 net.StartOffline();
                 server = new Server(this, net, playerName);
-                server.AddTeam(net.LocalId, localName2);
+                localName2 = "";   // weitere Spieler trägt man in der Lobby mit Namen ein
                 ui = UiState.Lobby;
                 return;
             }
@@ -278,7 +278,7 @@ namespace Clunks
                 Debug.LogWarning("Relay-Host: " + e);
                 net.Shutdown();
                 ui = UiState.Menu;
-                status = "Online-Hosting fehlgeschlagen: " + e.Message + "  (Projekt mit Unity Cloud verknüpft und Relay aktiviert? Siehe README)";
+                status = "Online-Hosting fehlgeschlagen: " + ShortError(e, false);
             }
             netBusy = false;
         }
@@ -302,9 +302,32 @@ namespace Clunks
                 Debug.LogWarning("Relay-Join: " + e);
                 net.Shutdown();
                 ui = UiState.Menu;
-                status = "Beitreten fehlgeschlagen: " + e.Message;
+                status = "Beitreten fehlgeschlagen: " + ShortError(e, true);
             }
             netBusy = false;
+        }
+
+        /// <summary>Kurze, verständliche Fehlerbeschreibung statt der kompletten Exception (Details stehen im Log).</summary>
+        static string ShortError(System.Exception e, bool joining)
+        {
+            // nur Typnamen und Meldungen (ohne Stacktrace) auswerten
+            var sb = new System.Text.StringBuilder();
+            for (var x = e; x != null; x = x.InnerException) sb.Append(x.GetType().Name).Append(' ').Append(x.Message).Append(' ');
+            string m = sb.ToString().ToLowerInvariant();
+            if (joining && (m.Contains("join code") || m.Contains("joincode") || m.Contains("not found") || m.Contains("404")
+                            || m.Contains("bad request")))
+                return "Code ungültig oder die Partie gibt es nicht mehr.";
+            if (joining && (m.Contains("full") || m.Contains("capacity")))
+                return "Die Partie ist voll.";
+            if (m.Contains("notlinked") || m.Contains("not linked") || m.Contains("projectid") || m.Contains("cloud project"))
+                return "Online-Dienst ist nicht eingerichtet (siehe README).";
+            if (m.Contains("timeout") || m.Contains("timed out"))
+                return "Zeitüberschreitung – bitte nochmal versuchen.";
+            if (m.Contains("network") || m.Contains("connect") || m.Contains("dns") || m.Contains("socket") || m.Contains("offline"))
+                return "Keine Verbindung zum Online-Dienst.";
+            if (m.Contains("auth") || m.Contains("sign in") || m.Contains("signin") || m.Contains("401") || m.Contains("403"))
+                return "Anmeldung beim Online-Dienst fehlgeschlagen.";
+            return "unbekannter Fehler – bitte nochmal versuchen.";
         }
 
         void Join(string ip, ushort port)
@@ -465,9 +488,11 @@ namespace Clunks
                     byte style = r.ReadByte();
                     if (server == null && Terrain != null)
                     {
-                        Terrain.Carve(cx, cy, rad);
-                        if (World != null) World.Carves.Add(new Vector3Int(cx, cy, rad));
+                        bool cut = style == 4;
+                        Terrain.Carve(cx, cy, rad, cut);
+                        if (World != null) World.Carves.Add(new Vector3Int(cx, cy, cut ? rad + ScrapTerrain.CutSteelFlag : rad));
                     }
+                    if (style == 5) break;   // stilles Freischneiden (Figur steckte fest) – keine Effekte
                     Vector2 ep = new Vector2(cx, cy) / Defs.PPU;
                     fx.Explosion(ep, rad / Defs.PPU, style);
                     if (style == 4) Sfx.Play(Snd.Crackle, ep, 0.45f);
@@ -574,7 +599,7 @@ namespace Clunks
                 t.Generate(ws.Seed, ws.MapStyle, ws.Cfg.map);
                 foreach (var c in ws.Carves)
                 {
-                    if (c.z > 0) t.Carve(c.x, c.y, c.z);
+                    if (c.z > 0) t.CarveEntry(c.x, c.y, c.z);
                     else t.Build(c.x, c.y, -c.z - 1);
                 }
             }

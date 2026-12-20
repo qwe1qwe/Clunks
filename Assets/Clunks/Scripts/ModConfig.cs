@@ -142,7 +142,7 @@ namespace Clunks
     [Serializable]
     public class MapMod
     {
-        public string size = "Mittel";    // Klein, Mittel, Groß, Riesig
+        public string size = "Mittel";    // Winzig, Klein, Mittel, Groß, Riesig
         public string style = "Zufall";   // Zufall, Hügel, Inseln, Höhle, Canyon
         public string theme = "Zufall";   // Welt/Optik: Zufall, Schrottplatz, Rostwüste, Eisfabrik, Dschungelruine, Gießerei, Neonstadt
         public float hills = 1f;          // Hügeligkeit
@@ -180,7 +180,7 @@ namespace Clunks
         public GearMod[] gears = new GearMod[0];
         public CustomWeapon[] custom = new CustomWeapon[0];   // eigene Waffen (max. 8)
 
-        public static readonly string[] Sizes = { "Klein", "Mittel", "Groß", "Riesig" };
+        public static readonly string[] Sizes = { "Winzig", "Klein", "Mittel", "Groß", "Riesig" };
 
         public static ModConfig Default()
         {
@@ -307,8 +307,8 @@ namespace Clunks
         public static int SizeIndex(string s) => Array.IndexOf(Sizes, s);
         public static int StyleIndex(string s) => Array.IndexOf(Defs.MapStyles, s);
 
-        public int MapW => new[] { 1600, 2400, 3200, 4400 }[Mathf.Max(0, SizeIndex(map.size))];
-        public int MapH => new[] { 760, 1000, 1200, 1400 }[Mathf.Max(0, SizeIndex(map.size))];
+        public int MapW => new[] { 1100, 1600, 2400, 3200, 4400 }[Mathf.Max(0, SizeIndex(map.size))];
+        public int MapH => new[] { 640, 760, 1000, 1200, 1400 }[Mathf.Max(0, SizeIndex(map.size))];
 
         public string ToJson(bool pretty) => JsonUtility.ToJson(this, pretty);
 

@@ -101,7 +101,7 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - Der Host wählt in der Lobby unter *Welt* eine davon oder *Zufall*.
 
 **Host-Einstellungen** in der Lobby:
-- Tab *Regeln*: Figuren pro Team (1–6), Leben pro Figur (1, 25, 50, 100, 150, 200), Zugzeit und Sudden Death (nach Runde X). Dazu der Säure-Anstieg, die Welt, die Karte, die Kartengröße (Klein, Mittel, Groß, Riesig), Wind und Schaden.
+- Tab *Regeln*: Figuren pro Team (1–6), Leben pro Figur (1, 25, 50, 100, 150, 200), Zugzeit und Sudden Death (nach Runde X). Dazu der Säure-Anstieg, die Welt, die Karte, die Kartengröße (Winzig, Klein, Mittel, Groß, Riesig), Wind und Schaden.
 - Tab *Waffen & Ausrüstung*: Munition jeder Waffe (aus, 1–9, ∞) und welche Ausrüstungen erlaubt sind.
 - Tab *Mod (JSON)*: siehe unten.
 

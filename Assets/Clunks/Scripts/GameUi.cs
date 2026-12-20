@@ -383,13 +383,19 @@ namespace Clunks
             {
                 if (lobbyTab == 0)
                 {
+                    if (net.Offline && teams.Length < 2)
+                        GUILayout.Label("Namen des nächsten Spielers eingeben und hinzufügen:", sTiny);
                     GUILayout.BeginHorizontal();
                     localName2 = GUILayout.TextField(localName2 ?? "", 16, sField, GUILayout.Width(S(240)));
-                    if (GUILayout.Button("Weiteren Spieler an diesem Gerät", sButton))
+                    bool hasName = !string.IsNullOrWhiteSpace(localName2);
+                    GUI.enabled = hasName;
+                    if (GUILayout.Button(hasName ? "Weiteren Spieler an diesem Gerät" : "Name fehlt", sButton))
                     {
                         string nm = MsgIO.Clean(localName2);
                         net.SendToServer(MsgIO.Build(MsgType.AddLocalTeam, w => w.Write(nm)));
+                        Defer(() => localName2 = "");
                     }
+                    GUI.enabled = true;
                     GUILayout.EndHorizontal();
                 }
                 GUI.enabled = teams.Length >= 2;
