@@ -88,6 +88,40 @@ namespace Clunks
             };
         }
 
+        public static CustomWeapon ClusterGrenade()
+        {
+            return new CustomWeapon
+            {
+                name = "Splittergranate",
+                shortName = "Splitter",
+                behavior = "Granate",
+                ammo = 2,
+                damage = 30f,
+                radius = 24,
+                speed = 650f,
+                fuse = 3f,
+                bounce = 0.4f,
+                clusters = 6,
+                clusterDamage = 16f,
+                color = "#4A7A3A",
+                icon = new[]
+                {
+                    "............",
+                    ".....gg.....",
+                    "....g..gy...",
+                    "....dddd.y..",
+                    "...xxxxxx...",
+                    "..xkxxkxxx..",
+                    "..xxxxxxxx..",
+                    "..xxkxxkxx..",
+                    "..xxxxxxxx..",
+                    "...xxkxxx...",
+                    "....xxxx....",
+                    "............",
+                }
+            };
+        }
+
         public static CustomWeapon Blank()
         {
             var c = new CustomWeapon();
@@ -192,8 +226,8 @@ namespace Clunks
             c.gears = new GearMod[Defs.Gears.Length];
             for (int i = 0; i < c.gears.Length; i++)
                 c.gears[i] = new GearMod { id = Defs.Gears[i].Id.ToString(), name = Defs.Gears[i].Name, allowed = true };
-            c.custom = new[] { CustomWeapon.GuidedMissile() };
-            c.custom[0].Sanitize();
+            c.custom = new[] { CustomWeapon.GuidedMissile(), CustomWeapon.ClusterGrenade() };
+            foreach (var cw in c.custom) cw.Sanitize();
             return c;
         }
 

@@ -253,7 +253,7 @@ namespace Clunks
                     v.LastPos = b.Pos;
                     v.Init = true;
                 }
-                else v.Pos = Vector2.Lerp(v.Pos, b.Pos, 1f - Mathf.Exp(-dt * 20f));
+                else v.Pos = Vector2.Lerp(v.Pos, b.Pos, 1f - Mathf.Exp(-dt * 30f));
 
                 float moved = Mathf.Abs(v.Pos.x - v.LastPos.x);
                 v.LastPos = v.Pos;

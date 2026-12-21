@@ -54,6 +54,10 @@ namespace Clunks.EditorTools
                     PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
                     PlayerSettings.WebGL.decompressionFallback = true;
                     PlayerSettings.WebGL.template = "PROJECT:Clunks";   // Vollbild, dunkelgrauer Hintergrund
+                    // Fehler als echte Exceptions statt "memory access out of bounds" (z. B. bei Relay-Problemen)
+                    PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.FullWithoutStacktrace;
+                    // Seite darf auch per http laufen (Unity-Services-Konfiguration kommt sonst nicht durch)
+                    PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
                 }
                 PlayerSettings.SplashScreen.showUnityLogo = false;
 

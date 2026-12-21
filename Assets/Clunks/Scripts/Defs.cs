@@ -117,7 +117,7 @@ namespace Clunks
         public const int PtsPerSurvivor = 10;     // pro überlebender Figur
         public const int PtsPerCrate = 5;         // pro eingesammelter Kiste
         public const float SimHz = 60f;
-        public const float SnapHz = 20f;
+        public const float SnapHz = 30f;
 
         public static readonly WeaponDef[] Weapons =
         {
@@ -137,7 +137,7 @@ namespace Clunks
                 "Blitz springt auf bis zu 4 Bots über – auch auf eigene!", 1, false, false),
             new WeaponDef(WeaponId.Hammer, "Hydraulikhammer", "Hammer",
                 "Nahkampf mit riesigem Rückstoß – ab in die Säure!", -1, false, false),
-            new WeaponDef(WeaponId.ScrapRain, "Kran-Schrottregen", "Kran",
+            new WeaponDef(WeaponId.ScrapRain, "Luftschlag", "Luftschlag",
                 "Ziel mit Maus oder WASD, Leertaste = Richtung (von links/rechts), Shift = abwerfen.", 1, false, false),
             new WeaponDef(WeaponId.Girder, "Stahlträger", "Träger",
                 "Träger setzen: Ziel per Maus/Tippen, W/S drehen, Shift baut. Zug geht weiter.", 3, false, false, false),

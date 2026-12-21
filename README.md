@@ -42,7 +42,7 @@ die Firewall-Abfrage bestätigen.
 | Springen / Rückwärtssalto | Leertaste (oder Enter), 2× schnell = Salto | Springen, 2× = Salto |
 | Waffe | **Rechtsklick** öffnet die Waffenauswahl, dann Mausrad oder Klick. Alternativ 1–9, 0, Q/E | „Waffen“-Knopf, dann tippen |
 | Stahlträger | Maus = Position, W/S drehen, Shift/Klick = bauen | in die Welt tippen, Drehen +/-, BAUEN |
-| Kran | Maus oder WASD = Ziel, Leertaste = von links/rechts, Shift/Klick = abwerfen | tippen oder Pfeile, Richtung, ABWERFEN |
+| Luftschlag | Maus oder WASD = Ziel, Leertaste = von links/rechts, Shift/Klick = abwerfen | tippen oder Pfeile, Richtung, ABWERFEN |
 | Jetpack | Shift halten = Schub, A/D lenken, Leertaste = aus | SCHUB halten, < > lenken |
 | Kamera | Mausrad (bei geschlossener Waffenauswahl) oder Numpad +/- zoomen, rechte Maustaste ziehen | 1 Finger ziehen, 2 Finger zoomen |
 | Menü | Esc | Menü oben rechts |
@@ -60,7 +60,7 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Funkenschrot** (2×): 5 Sofort-Kugeln mit kurzer Reichweite.
 - **Tesla-Spule** (1×): Blitz, der auf bis zu 4 Bots überspringt, auch auf eigene.
 - **Hydraulikhammer** (∞): Nahkampf mit riesigem Rückstoß.
-- **Kran-Schrottregen** (1×): Ziel direkt wählen. 5 Bomben fliegen schräg von links oder rechts ein, der Wind versetzt sie leicht.
+- **Luftschlag** (1×): Ziel direkt wählen. 5 Bomben fliegen schräg von links oder rechts ein, der Wind versetzt sie leicht.
 - **Reparaturkit** (1×): repariert 35 HP.
 - **Druckluftgebläse** (2×): bläst Figuren, Minen und Fässer kegelförmig weg. Kaum Schaden, aber ideal, um Gegner in die Säure zu pusten.
 
@@ -70,7 +70,7 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Schneidbrenner** (2×): frisst sich 2,5 s in Zielrichtung durchs Gelände. Figuren im Weg nehmen Schaden und werden weggeschleudert.
 - **Seilwinde** (3×): Haken ins Gelände schießen, die Winde zieht dich hin. Leertaste lässt los.
 - **Bohrer** (2×): bohrt sich ca. 2 s senkrecht nach unten, auch durch Figuren darunter.
-- **Teleporter** (1×): Ziel wie beim Kran wählen und hinbeamen, solange dort Platz ist (grüner Ring).
+- **Teleporter** (1×): Ziel wie beim Luftschlag wählen und hinbeamen, solange dort Platz ist (grüner Ring).
 
 **Ausrüstung** (pro Team in der Lobby wählbar)
 - **Panzerplatten**: 130 HP, aber langsamer.
@@ -88,7 +88,7 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 **Karten** (jede Partie neu generiert)
 - **Hügel**: klassische Schrotthügel mit Höhlen, Autowracks und Trägern.
 - **Inseln**: mehrere Schrottinseln, dazwischen Säure.
-- **Höhle**: mit Decke und Tropfsteinen. Der Kran kommt da kaum durch.
+- **Höhle**: mit Decke und Tropfsteinen. Der Luftschlag kommt da kaum durch.
 - **Canyon**: Terrassen, tiefe Schluchten und hohe Türme.
 - Der Host wählt in der Lobby eine Karte oder *Zufall*.
 
@@ -210,6 +210,9 @@ Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffn
 
 ## Ablauf und Übersicht
 
+- **Netzwerk:** Der Spielstand geht 30x pro Sekunde an die Mitspieler, und zwar unzuverlässig-sequenziert: Bei hohem Ping stauen sich keine veralteten Pakete. Eingaben laufen genauso, nur Ereignisse (Explosionen, Gelände, Lobby) gehen zuverlässig. Mitspieler sehen unten links ihren Ping zum Host.
+- **Bereit vor dem Start:** Jeder Mitspieler drückt in der Lobby „Bereit“. Bei jedem Namen steht „bereit“ oder „nicht bereit“. Der Host kann erst starten, wenn alle bereit sind; nach jedem Spiel wird das zurückgesetzt. Spieler am Host-Gerät zählen automatisch als bereit.
+- **Splittergranate** ist standardmäßig dabei (als eigene Waffe in den Mods, abschaltbar): springt, explodiert nach 3 s und verstreut 6 Splitter.
 - **3-2-1 vor jedem Zug:** Die Kamera zoomt schon auf die Figur, die gleich dran ist. Erst nach dem Countdown läuft die Zugzeit und man kann steuern. Fällt gerade eine Kiste, wird sie vorher kurz gezeigt.
 - **Gemeinsame Teams im HUD:** Unter dem Team stehen alle Spieler in Zugreihenfolge, „dran: Anna > Ben“ bzw. „als Nächstes: Ben > Anna“.
 - **Minikarte** unten links: Gelände, Flüssigkeit, Kisten, alle Figuren als farbige Pins (die aktive blinkt) und der aktuelle Bildausschnitt. Klicken oder Tippen schwenkt die Kamera dorthin. Solange die Waffenleiste offen ist, wird sie ausgeblendet.

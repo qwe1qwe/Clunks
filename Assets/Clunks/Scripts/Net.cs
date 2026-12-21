@@ -177,26 +177,44 @@ namespace Clunks
             else ClientReceived?.Invoke(buf);
         }
 
-        void Send(ulong target, byte[] data)
+        /// <summary>
+        /// fast = Zustandsdaten, bei denen nur das Neueste zählt (Snapshots, Eingaben): unzuverlässig-sequenziert,
+        /// damit sich bei hohem Ping keine Warteschlange alter Pakete aufstaut. Große Pakete gehen weiter zuverlässig.
+        /// </summary>
+        const int FastMaxBytes = 1000;
+
+        void Send(ulong target, byte[] data, bool fast = false)
         {
             var cmm = NM.CustomMessagingManager;
             if (cmm == null) return;
+            var delivery = fast && data.Length <= FastMaxBytes ? NetworkDelivery.UnreliableSequenced : NetworkDelivery.ReliableFragmentedSequenced;
             using (var w = new FastBufferWriter(data.Length + 16, Allocator.Temp))
             {
                 int len = data.Length;
                 w.WriteValueSafe(len);
                 w.WriteBytesSafe(data, len);
-                cmm.SendNamedMessage(Channel, target, w, NetworkDelivery.ReliableFragmentedSequenced);
+                cmm.SendNamedMessage(Channel, target, w, delivery);
             }
         }
 
         /// <summary>Auf dem Host wird direkt lokal zugestellt.</summary>
-        public void SendToServer(byte[] data)
+        public void SendToServer(byte[] data, bool fast = false)
         {
             if (!Active) return;
             if (offline) { ServerReceived?.Invoke(0UL, data); return; }
             if (NM.IsServer) ServerReceived?.Invoke(NM.LocalClientId, data);
-            else Send(NetworkManager.ServerClientId, data);
+            else Send(NetworkManager.ServerClientId, data, fast);
+        }
+
+        /// <summary>Ping zum Host in ms (nur als Mitspieler, sonst -1).</summary>
+        public int PingMs
+        {
+            get
+            {
+                if (offline || NM == null || NM.IsServer || !NM.IsClient) return -1;
+                try { return (int)NM.NetworkConfig.NetworkTransport.GetCurrentRtt(NetworkManager.ServerClientId); }
+                catch { return -1; }
+            }
         }
 
         public void SendToClient(ulong id, byte[] data)
@@ -205,12 +223,12 @@ namespace Clunks
             Send(id, data);
         }
 
-        public void BroadcastToRemote(byte[] data)
+        public void BroadcastToRemote(byte[] data, bool fast = false)
         {
             if (offline || !IsServer) return;
             var ids = NM.ConnectedClientsIds;
             for (int i = 0; i < ids.Count; i++)
-                if (ids[i] != NM.LocalClientId) Send(ids[i], data);
+                if (ids[i] != NM.LocalClientId) Send(ids[i], data, fast);
         }
 
         public bool IsConnected(ulong id)

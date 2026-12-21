@@ -16,6 +16,17 @@ namespace Clunks
 
         public readonly List<TeamState> LobbyTeams = new List<TeamState>();
         public readonly Dictionary<ulong, string> Players = new Dictionary<ulong, string>();
+        public readonly HashSet<ulong> Ready = new HashSet<ulong>();   // Netzwerk-Spieler, die „Bereit“ gedrückt haben (Host zählt immer als bereit)
+
+        /// <summary>Alle verbundenen Mitspieler (außer dem Host) sind bereit.</summary>
+        public bool AllReady
+        {
+            get
+            {
+                foreach (var id in Players.Keys) if (id != net.LocalId && !Ready.Contains(id)) return false;
+                return true;
+            }
+        }
         /// <summary>Aktuelles Regelwerk der Lobby (per JSON bearbeitbar).</summary>
         public ModConfig Cfg = ModConfig.Default();
 
@@ -128,6 +139,9 @@ namespace Clunks
                     w.Write(t.LobbyPoints);
                     w.Write((short)t.LobbyWins);
                 }
+                w.Write(net.LocalId);
+                w.Write((byte)Ready.Count);
+                foreach (var id in Ready) w.Write(id);
             });
         }
 
@@ -139,6 +153,7 @@ namespace Clunks
         public void OnClientDisconnected(ulong id)
         {
             Players.Remove(id);
+            Ready.Remove(id);
             LeaveLobbyTeams(id);
             if (World != null)
             {
@@ -264,8 +279,18 @@ namespace Clunks
                             break;
                         }
                         case MsgType.RequestStart:
-                            if (fromHost && !InMatch) StartMatch();
+                            if (fromHost && !InMatch && AllReady) StartMatch();
                             break;
+                        case MsgType.SetReady:
+                        {
+                            bool rd = r.ReadBoolean();
+                            if (!InMatch && !fromHost)
+                            {
+                                if (rd) Ready.Add(sender); else Ready.Remove(sender);
+                                BroadcastLobby();
+                            }
+                            break;
+                        }
                         case MsgType.RequestLobby:
                             if (fromHost && InMatch) EndMatch();
                             break;
@@ -350,6 +375,7 @@ namespace Clunks
         void StartMatch()
         {
             if (LobbyTeams.Count < 2) return;
+            Ready.Clear();   // nach dem Spiel muss jeder wieder „Bereit“ drücken
             int seed = Environment.TickCount & 0x7fffffff;
             rng = new System.Random(seed ^ 0x5bd1e995);
 
@@ -481,7 +507,7 @@ namespace Clunks
             if (snapAcc >= 1f / Defs.SnapHz)
             {
                 snapAcc = 0f;
-                net.BroadcastToRemote(MsgIO.Build(MsgType.Snapshot, World.WriteSnapshot));
+                net.BroadcastToRemote(MsgIO.Build(MsgType.Snapshot, World.WriteSnapshot), true);
             }
         }
 

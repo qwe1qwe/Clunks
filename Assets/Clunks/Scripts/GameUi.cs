@@ -402,14 +402,29 @@ namespace Clunks
                     GUI.enabled = true;
                     GUILayout.EndHorizontal();
                 }
-                GUI.enabled = teams.Length >= 2;
-                if (GUILayout.Button(teams.Length >= 2 ? "SPIEL STARTEN" : "Mindestens 2 Teams nötig", sButton))
+                var waiting = WaitingNames();
+                bool allReady = waiting.Count == 0;
+                if (!allReady)
+                    GUILayout.Label("Warte auf: " + string.Join(", ", waiting), sCenter);
+                GUI.enabled = teams.Length >= 2 && allReady;
+                string startLbl = teams.Length < 2 ? "Mindestens 2 Teams nötig"
+                                : !allReady ? "Noch nicht alle bereit (" + ReadyCount() + ")"
+                                : "SPIEL STARTEN";
+                if (GUILayout.Button(startLbl, sButton))
                     net.SendToServer(MsgIO.Build(MsgType.RequestStart, null));
                 GUI.enabled = true;
             }
             else
             {
-                GUILayout.Label("Wähle deine Ausrüstung – der Host startet das Spiel.", sCenter);
+                bool me = IsReady(net.LocalId);
+                var waiting = WaitingNames();
+                GUILayout.Label(me ? (waiting.Count > 0 ? "Du bist bereit. Warte auf: " + string.Join(", ", waiting) : "Alle bereit – der Host startet gleich.")
+                                   : "Wähle Team und Ausrüstung und drück dann „Bereit“.", sCenter);
+                if (GUILayout.Button(me ? "Doch nicht bereit" : "BEREIT", sButton))
+                {
+                    bool v = !me;
+                    net.SendToServer(MsgIO.Build(MsgType.SetReady, w => w.Write(v)));
+                }
             }
 
             if (GUILayout.Button("Lobby verlassen", sButton)) Leave();
@@ -449,7 +464,7 @@ namespace Clunks
 
                 // Mitspieler im Team (wechseln sich Zug für Zug ab)
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("      Spieler: " + string.Join(", ", t.MemberNames) +
+                GUILayout.Label("      Spieler: " + MemberStatus(t) +
                                 (t.MemberNames.Count > 1 ? "  – wechseln sich ab" : ""), sTiny);
                 GUILayout.FlexibleSpace();
                 if (IsHost)
@@ -491,6 +506,59 @@ namespace Clunks
                 if (mine && lookEditTeam == t.Id) DrawLookEditor(t);
                 GUILayout.Space(S(4));
             }
+        }
+
+        // ---------------- Ping (nur Mitspieler) ----------------
+
+        float pingShown = -1f, pingNext;
+
+        void DrawPing()
+        {
+            if (Time.unscaledTime >= pingNext) { pingShown = net.PingMs; pingNext = Time.unscaledTime + 0.5f; }
+            if (pingShown < 0f) return;
+            var old = GUI.color;
+            GUI.color = pingShown < 120 ? new Color(0.6f, 1f, 0.6f) : pingShown < 250 ? new Color(1f, 0.85f, 0.3f) : new Color(1f, 0.4f, 0.3f);
+            float y = miniVisible ? miniRect.y - 22f : VH - 30f;
+            GUI.Label(R(12f, y, 200f, 20f), "Ping " + Mathf.RoundToInt(pingShown) + " ms", sTiny);
+            GUI.color = old;
+        }
+
+        // ---------------- Bereit-Status ----------------
+
+        string MemberStatus(TeamState t)
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < t.MemberNames.Count; i++)
+            {
+                ulong id = t.MemberIds[i];
+                string st = id == HostId ? "Host" : IsReady(id) ? "bereit" : "nicht bereit";
+                parts.Add(t.MemberNames[i] + " (" + Loc.T(st) + ")");
+            }
+            return string.Join(", ", parts);
+        }
+
+        /// <summary>Namen der Mitspieler, die noch nicht „Bereit“ gedrückt haben.</summary>
+        System.Collections.Generic.List<string> WaitingNames()
+        {
+            var res = new System.Collections.Generic.List<string>();
+            var seen = new System.Collections.Generic.HashSet<ulong>();
+            foreach (var t in LobbyTeams)
+                for (int i = 0; i < t.MemberIds.Count; i++)
+                {
+                    ulong id = t.MemberIds[i];
+                    if (IsReady(id) || !seen.Add(id)) continue;
+                    res.Add(t.MemberNames[i]);
+                }
+            return res;
+        }
+
+        string ReadyCount()
+        {
+            var all = new System.Collections.Generic.HashSet<ulong>();
+            foreach (var t in LobbyTeams) foreach (var id in t.MemberIds) all.Add(id);
+            int ready = 0;
+            foreach (var id in all) if (IsReady(id)) ready++;
+            return ready + "/" + all.Count;
         }
 
         // ---------------- Robo-Werkstatt ----------------
@@ -1120,6 +1188,7 @@ namespace Clunks
                     GUILayout.BeginHorizontal();
                     if (GUILayout.Button("+ Neue Waffe", sButton)) Defer(() => { editW = CustomWeapon.Blank(); editW.Sanitize(); editIdx = -1; });
                     if (GUILayout.Button("+ Vorlage Lenkrakete", sButton)) Defer(() => { editW = CustomWeapon.GuidedMissile(); editW.Sanitize(); editIdx = -1; });
+                    if (GUILayout.Button("+ Vorlage Splittergranate", sButton)) Defer(() => { editW = CustomWeapon.ClusterGrenade(); editW.Sanitize(); editIdx = -1; });
                     GUILayout.EndHorizontal();
                 }
                 return;
@@ -1320,6 +1389,7 @@ namespace Clunks
             }
 
             if (miniVisible) DrawMinimap(w);
+            DrawPing();
 
             // Team-Übersicht
             GUI.Box(R(teamPanel), GUIContent.none, sPanel);

@@ -106,6 +106,11 @@ namespace Clunks
 
         public bool IsHost => server != null;
         List<TeamState> LobbyTeams => server != null ? server.LobbyTeams : cTeams;
+        readonly HashSet<ulong> cReady = new HashSet<ulong>();
+        ulong cHostId;
+        HashSet<ulong> ReadySet => server != null ? server.Ready : cReady;
+        ulong HostId => server != null ? net.LocalId : cHostId;
+        bool IsReady(ulong id) => id == HostId || ReadySet.Contains(id);
         ModConfig LobbyCfg => server != null ? server.Cfg : cCfg;
         bool LobbyInMatch => server != null ? server.InMatch : cInMatch;
 
@@ -439,6 +444,10 @@ namespace Clunks
                 t.LobbyWins = r.ReadInt16();
                 cTeams.Add(t);
             }
+            cReady.Clear();
+            cHostId = r.ReadUInt64();
+            int nr = r.ReadByte();
+            for (int i = 0; i < nr; i++) cReady.Add(r.ReadUInt64());
         }
 
         /// <summary>Vom Server (Host) für lokale Effekte aufgerufen.</summary>
@@ -1128,6 +1137,10 @@ namespace Clunks
             view.SetGhost(true, pos, w.BuildAngle, w.GirderFits(pos, w.BuildAngle, a.Pos));
         }
 
+        bool pHasAbs;
+        float pAbs;
+        sbyte pAbsF;
+
         void SendIntent(bool my, int move, int aim, bool fire, bool jump, int weap, bool hasAbs, float absAim, sbyte absF, bool targetChanged)
         {
             if (!my)
@@ -1135,13 +1148,17 @@ namespace Clunks
                 sMove = 0; sAim = 0; sFire = false;
                 return;
             }
-            bool changed = move != sMove || aim != sAim || fire != sFire || hasAbs || targetChanged;
-            if (changed || Time.time - lastSend > 0.1f)
+            // Maus-Zielen höchstens 30x pro Sekunde senden (immer den neuesten Wert), Tasten sofort
+            if (hasAbs) { pHasAbs = true; pAbs = absAim; pAbsF = absF; }
+            bool urgent = move != sMove || aim != sAim || fire != sFire || targetChanged;
+            bool due = Time.time - lastSend > (pHasAbs ? 1f / 30f : 0.1f);
+            if (urgent || due)
             {
                 sbyte mv = (sbyte)move, am = (sbyte)aim;
-                bool fi = fire, ha = hasAbs;
-                float ab = absAim;
-                sbyte af = absF;
+                bool fi = fire, ha = pHasAbs;
+                float ab = pAbs;
+                sbyte af = pAbsF;
+                pHasAbs = false;
                 bool ht = localHasTarget;
                 Vector2 tg = localTarget;
                 net.SendToServer(MsgIO.Build(MsgType.Input, wr =>
@@ -1154,7 +1171,7 @@ namespace Clunks
                     wr.Write(af);
                     wr.Write(ht);
                     wr.WriteV2(tg);
-                }));
+                }), true);
                 sMove = mv; sAim = am; sFire = fire;
                 lastSend = Time.time;
             }
