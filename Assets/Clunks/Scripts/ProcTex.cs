@@ -463,6 +463,12 @@ namespace Clunks
             new[] { "", "...dddddd", "...dggggd", "...dggggd", "...dddddd", ".....gg", ".....gg", "....gwwg", ".....gg", "......g", "", "" },   // Bohrer
             new[] { "", "...cccccc", "..c......c", "..c.pppp.c", "..c.pccp.c", "..c.pccp.c", "..c.pppp.c", "..c......c", "...cccccc", "....dddd", "", "" }, // Teleporter
             new[] { "", "", "..dddd", ".dggggd..w..w", ".dgbbgddddddd", ".dgbbgggggggw", ".dgbbgddddddd", ".dggggd..w..w", "..dddd", "..nn", "..nn", "" }, // Gebläse
+            new[] { "", "....rrrr", "...rrwwrr", "..rrwwrrrr", "..rrrrrrrr", "..rrrrrrrr", "..rrrrrrrr", "...rrrrrr", "....rrrr", "", "..o....o", ".o......o" }, // Gummiflummi
+            new[] { "", "....kkkk", "...kppppk", "..kpccccpk", "..kpckkcpk", "..kpckkcpk", "..kpccccpk", "...kppppk", "....kkkk", "...p....p", "..p......p", "" }, // Sogbombe
+            new[] { "", "..y", ".yy", "yyyyyyyyy", ".yy", "..y", ".........c", ".........cc", "..ccccccccc", ".........cc", ".........c", "" }, // Tauschstrahl
+            new[] { "", "...o..o..o", "..o..o..o", "...o..o..o", "", "gggggggggggg", "ggggdgggdggg", "gggdggggdggg", "ddddgddddggd", "dddgddddgddd", "", "" }, // Schrottbeben
+            new[] { "......y", ".....r", "....dd", "...gggg", "..gwkgwk", "..gggggg", "..grrrrg", "..gggggg", "...d..d", "..dd..dd", "", "" }, // Lauf-Robo
+            new[] { "", "....kkkk", "...kwwwwk", "..kwwwwwwk", "..kwkwwkwk", "..kwwwwwwk", "...kwkkwk", "....wwww", "...o.oo.o", "..o.o..o.o", ".o..o..o..o", "" }, // Selbstzerstörung
         };
 
         /// <summary>Fallschirm-Kappe (weiß, wird mit der Teamfarbe eingefärbt).</summary>

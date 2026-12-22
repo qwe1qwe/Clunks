@@ -620,6 +620,13 @@ namespace Clunks
                     lastResult = MatchResult.Read(r);
                     resultUnseen = true;
                     break;
+                case MsgType.EvQuake:
+                    if (rig != null) rig.Shake(1.1f);
+                    Sfx.Play(Snd.ExplBig, null, 0.9f);
+                    banner = "SCHROTTBEBEN!";
+                    bannerCol = new Color(1f, 0.6f, 0.2f);
+                    bannerUntil = Time.time + 1.6f;
+                    break;
                 case MsgType.EvGust:
                 {
                     var o = r.ReadV2();
@@ -688,7 +695,8 @@ namespace Clunks
             bWeap = new HudBtn[Defs.WeaponCount];
             for (int i = 0; i < bWeap.Length; i++) bWeap[i] = new HudBtn();
             barIdx.Clear();
-            for (int i = 0; i < ws.WeaponEnabled.Length && i < bWeap.Length; i++) if (ws.WeaponEnabled[i]) barIdx.Add(i);
+            foreach (int i in Defs.DisplayOrder())
+                if (i < ws.WeaponEnabled.Length && i < bWeap.Length && ws.WeaponEnabled[i]) barIdx.Add(i);
             floats.Clear();
             rig.SnapTo(new Vector2(Defs.MapW / 2f / Defs.PPU, 32f));
             rig.TargetSize = 16f;
@@ -822,6 +830,7 @@ namespace Clunks
             HudBtn[] all = { bLeft, bRight, bUp, bDown, bFire, bJump, bWeapons };
             foreach (var b in all) if (b.Visible && b.R.Contains(v)) return true;
             foreach (var b in bWeap) if (b.Visible && b.R.Contains(v)) return true;
+            if (!miniVisible) foreach (var br in barRows) if (br.ShowLabel && br.LabelRect.Contains(v)) return true;
             return false;
         }
 
@@ -847,27 +856,42 @@ namespace Clunks
             bMenu.Visible = true;
             bWeapons.Visible = showTouch && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
 
-            // Waffenleiste: am PC unten in einer Reihe, mit Touch oben (ggf. zweireihig)
-            int n = Mathf.Max(1, barIdx.Count);
-            float bw = 74f, bh = 58f, gap = 5f;
-            float areaX = 20f, areaW = W - 40f, y0 = VH - bh - 34f;
-            if (touchUi) { areaX = 270f; areaW = W - 270f - 100f; y0 = 172f; }
-            int perRow = Mathf.Max(1, Mathf.FloorToInt((areaW + gap) / (bw + gap)));
-            perRow = Mathf.Min(perRow, n);
-            int rows = (n + perRow - 1) / perRow;
-            if (!touchUi) y0 -= (rows - 1) * (bh + gap);
+            // Waffenleiste: je Gruppe eine eigene Zeile (immer gleiche Reihenfolge), am PC unten, mit Touch oben
+            float bw = 74f, bh = 58f, gap = 5f, labW = 96f;
+            float areaX = 20f, areaW = W - 40f;
+            if (touchUi) { bw = 66f; bh = 54f; areaX = 250f; areaW = W - 250f - 90f; }
+            float rowX = areaX + labW;
+            int perRow = Mathf.Max(1, Mathf.FloorToInt((areaW - labW + gap) / (bw + gap)));
+            // Zeilen aufbauen
+            barRows.Clear();
+            int curGroup = -1, inRowCount = 0;
+            for (int i = 0; i < barIdx.Count; i++)
+            {
+                int g = Defs.GroupOf(barIdx[i]);
+                if (g != curGroup || inRowCount >= perRow)
+                {
+                    barRows.Add(new BarRow { Group = g, ShowLabel = g != curGroup, First = i });
+                    curGroup = g; inRowCount = 0;
+                }
+                inRowCount++;
+                barRows[barRows.Count - 1].Count = inRowCount;
+            }
+            int rows = Mathf.Max(1, barRows.Count);
+            float y0 = touchUi ? 172f : VH - 34f - rows * (bh + gap) + gap;
             if (!(my && turn)) weaponMenu = false;
             bool weapVis = weaponMenu && my && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
             foreach (var b in bWeap) b.Visible = false;
-            for (int i = 0; i < barIdx.Count; i++)
+            for (int r = 0; r < barRows.Count; r++)
             {
-                int row = i / perRow, col = i % perRow;
-                int inRow = Mathf.Min(perRow, n - row * perRow);
-                float rowW = inRow * bw + (inRow - 1) * gap;
-                float x0 = areaX + (areaW - rowW) / 2f;
-                var b = bWeap[barIdx[i]];
-                b.R = new Rect(x0 + col * (bw + gap), y0 + row * (bh + gap), bw, bh);
-                b.Visible = weapVis;
+                var br = barRows[r];
+                float y = y0 + r * (bh + gap);
+                br.LabelRect = new Rect(areaX, y, labW - 8f, bh);
+                for (int k = 0; k < br.Count; k++)
+                {
+                    var b = bWeap[barIdx[br.First + k]];
+                    b.R = new Rect(rowX + k * (bw + gap), y, bw, bh);
+                    b.Visible = weapVis;
+                }
             }
 
             // Minikarte unten links (mit Touch über den Lauf-Knöpfen); weg, solange die Waffenleiste offen ist
@@ -1072,6 +1096,10 @@ namespace Clunks
                         }
                     }
                 }
+                // Feuern ohne gewählte Waffe: Waffenauswahl öffnen statt zu schießen
+                if (fire && !prevFireHeld && !Defs.IsWeapon(w.Weapon) && w.Phase == Phase.Turn && !w.HasFired && !w.JetActive)
+                    weaponMenu = true;
+                prevFireHeld = fire;
                 if (move != 0 || fire) rig.ReleaseManual();
             }
             else mouseFiring = false;
@@ -1099,14 +1127,17 @@ namespace Clunks
         int CycleWeapon(WorldState w, int dir)
         {
             var t = w.ActiveTeam;
-            int n = Defs.WeaponCount;
-            int cur = (int)w.Weapon;
-            for (int k = 1; k <= n; k++)
+            // in Anzeigereihenfolge der Waffenleiste blättern
+            int m = barIdx.Count;
+            if (m == 0) return (int)w.Weapon;
+            int pos = barIdx.IndexOf((int)w.Weapon);
+            if (pos < 0) pos = dir > 0 ? -1 : m;
+            for (int k = 1; k <= m; k++)
             {
-                int i = ((cur + dir * k) % n + n) % n;
-                if (w.WeaponEnabled[i] && (t == null || Defs.HasAmmo(t, i))) return i;
+                int i = barIdx[((pos + dir * k) % m + m) % m];
+                if (t == null || Defs.HasAmmo(t, i)) return i;
             }
-            return cur;
+            return (int)w.Weapon;
         }
 
         void UpdateGhost()
@@ -1138,6 +1169,10 @@ namespace Clunks
         }
 
         bool pHasAbs;
+
+        class BarRow { public int Group, First, Count; public bool ShowLabel; public Rect LabelRect; }
+        readonly List<BarRow> barRows = new List<BarRow>();
+        bool prevFireHeld;
         float pAbs;
         sbyte pAbsF;
 

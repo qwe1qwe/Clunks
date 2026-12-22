@@ -245,18 +245,24 @@ namespace Clunks
                     case WeaponId.MagnetBomb: m.damage = 42; m.radius = 28; m.speed = 650; break;
                     case WeaponId.Mine: m.damage = 40; m.radius = 30; m.speed = 420; m.fuse = 1; break;
                     case WeaponId.Barrel: m.damage = 55; m.radius = 46; m.speed = 380; break;
-                    case WeaponId.Shotgun: m.damage = 9; m.radius = 7; m.speed = 420; break;
+                    case WeaponId.Shotgun: m.damage = 13; m.radius = 7; m.speed = 420; break;
                     case WeaponId.Tesla: m.damage = 22; m.radius = 300; break;
-                    case WeaponId.Hammer: m.damage = 22; m.radius = 28; m.speed = 430; break;
+                    case WeaponId.Hammer: m.damage = 22; m.radius = 28; m.speed = 340; break;
                     case WeaponId.ScrapRain: m.damage = 28; m.radius = 24; m.speed = 220; break;
                     case WeaponId.Girder: m.radius = 72; break;
                     case WeaponId.Jetpack: m.fuse = 4; break;
-                    case WeaponId.Torch: m.damage = 20; m.radius = 11; m.speed = 48; m.fuse = 2.5f; break;
+                    case WeaponId.Torch: m.damage = 20; m.radius = 11; m.speed = 48; m.fuse = 4f; break;
                     case WeaponId.Repair: m.damage = 35; break;
                     case WeaponId.Grapple: m.radius = 340; m.speed = 420; break;            // Reichweite, Zuggeschwindigkeit
                     case WeaponId.Drill: m.damage = 25; m.radius = 10; m.speed = 70; m.fuse = 2f; break;
                     case WeaponId.Teleport: m.radius = 0; break;
-                    case WeaponId.Blower: m.damage = 4; m.radius = 170; m.speed = 520; break;  // Reichweite, Stoßkraft
+                    case WeaponId.Blower: m.damage = 4; m.radius = 150; m.speed = 400; break;  // Reichweite, Stoßkraft
+                    case WeaponId.Bouncer: m.damage = 40; m.radius = 30; m.speed = 700; m.fuse = 6f; break;
+                    case WeaponId.Vortex: m.damage = 35; m.radius = 26; m.speed = 600; m.fuse = 3f; break;
+                    case WeaponId.Swapper: m.speed = 700; break;                               // Reichweite
+                    case WeaponId.Quake: m.damage = 10; m.speed = 280; break;                  // Schaden, Hüpfkraft
+                    case WeaponId.SelfDestruct: m.damage = 70; m.radius = 58; break;
+                    case WeaponId.Walker: m.damage = 55; m.radius = 38; m.speed = 75; m.fuse = 7f; break;  // Laufgeschwindigkeit, Laufzeit
                 }
                 a[i] = m;
             }

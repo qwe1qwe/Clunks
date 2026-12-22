@@ -6,7 +6,8 @@ namespace Clunks
     {
         Rivet = 0, Grenade = 1, MagnetBomb = 2, Mine = 3, Barrel = 4, Shotgun = 5, Tesla = 6,
         Hammer = 7, ScrapRain = 8, Girder = 9, Jetpack = 10, Torch = 11, Repair = 12,
-        Grapple = 13, Drill = 14, Teleport = 15, Blower = 16
+        Grapple = 13, Drill = 14, Teleport = 15, Blower = 16,
+        Bouncer = 17, Vortex = 18, Swapper = 19, Quake = 20, Walker = 21, SelfDestruct = 22
     }
 
     public enum GearId : byte { Armor = 0, Springs = 1, MagBoots = 2, Scavenger = 3, Turbo = 4, Reactive = 5, Floaters = 6, Engineer = 7, Parachute = 8, SelfRepair = 9, Vengeance = 10 }
@@ -68,7 +69,7 @@ namespace Clunks
         public const int GirderThick = 9;
         public const float GirderRange = 260f;
         public static float JetFuel = 4f;
-        public static float TorchTime = 2.5f;
+        public static float TorchTime = 4f;
         public static float DrillTime = 2f;
 
         /// <summary>Aktives Regelwerk (Mod).</summary>
@@ -119,6 +120,12 @@ namespace Clunks
         public const float SimHz = 60f;
         public const float SnapHz = 30f;
 
+        /// <summary>Zu Zugbeginn ist keine Waffe in der Hand – verhindert versehentliches Schießen.</summary>
+        public const WeaponId NoWeapon = (WeaponId)249;
+        public static bool IsWeapon(WeaponId w) => (int)w < WeaponCount;
+        static readonly WeaponDef NoneDef = new WeaponDef(NoWeapon, "Keine Waffe", "–",
+            "Erst eine Waffe wählen: Rechtsklick, Tasten 1–9 oder Q/E.", -1, false, false, false);
+
         public static readonly WeaponDef[] Weapons =
         {
             new WeaponDef(WeaponId.Rivet, "Nietenkanone", "Niete",
@@ -130,13 +137,13 @@ namespace Clunks
             new WeaponDef(WeaponId.Mine, "Magnetmine", "Mine",
                 "Haftet am Boden, nach 1,5 s scharf, zündet bei Annäherung. Bleibt liegen!", 2, true, true),
             new WeaponDef(WeaponId.Barrel, "Ölfass", "Fass",
-                "Fass werfen. Explodiert heftig, sobald es getroffen wird – eine Falle.", 2, true, true),
+                "Fass werfen. Explodiert heftig, sobald es getroffen wird – eine Falle. Zug geht weiter.", 1, true, true, false),
             new WeaponDef(WeaponId.Shotgun, "Funkenschrot", "Schrot",
                 "5 glühende Kugeln, sofort, kurze Reichweite.", 2, false, true),
             new WeaponDef(WeaponId.Tesla, "Tesla-Spule", "Tesla",
                 "Blitz springt auf bis zu 4 Bots über – auch auf eigene!", 1, false, false),
             new WeaponDef(WeaponId.Hammer, "Hydraulikhammer", "Hammer",
-                "Nahkampf mit riesigem Rückstoß – ab in die Säure!", -1, false, false),
+                "Nahkampf mit riesigem Rückstoß – ab in die Säure!", 2, false, false),
             new WeaponDef(WeaponId.ScrapRain, "Luftschlag", "Luftschlag",
                 "Ziel mit Maus oder WASD, Leertaste = Richtung (von links/rechts), Shift = abwerfen.", 1, false, false),
             new WeaponDef(WeaponId.Girder, "Stahlträger", "Träger",
@@ -154,8 +161,48 @@ namespace Clunks
             new WeaponDef(WeaponId.Teleport, "Teleporter", "Teleport",
                 "Ziel wählen und hinbeamen – solange dort Platz ist. Zug geht weiter.", 1, false, false, false),
             new WeaponDef(WeaponId.Blower, "Druckluftgebläse", "Gebläse",
-                "Bläst Figuren, Minen und Fässer kegelförmig weg – kaum Schaden, aber ab in die Säure!", 2, false, true),
+                "Bläst Figuren, Minen und Fässer kegelförmig weg – kaum Schaden, aber ab in die Säure!", 1, false, true),
+            new WeaponDef(WeaponId.Bouncer, "Gummiflummi", "Flummi",
+                "Hüpft wie verrückt herum und explodiert nach 6 Aufprallern – wo genau, weiß keiner.", 2, true, true),
+            new WeaponDef(WeaponId.Vortex, "Sogbombe", "Sog",
+                "Saugt nach 3 s alle Figuren in der Nähe zu sich heran – und dann knallt's.", 2, true, true),
+            new WeaponDef(WeaponId.Swapper, "Tauschstrahl", "Tausch",
+                "Strahl tauscht deinen Platz mit der getroffenen Figur. Gegner auf deine Klippe, du in Sicherheit.", 1, false, true),
+            new WeaponDef(WeaponId.Quake, "Schrottbeben", "Beben",
+                "Erschüttert die ganze Karte: alle Figuren hüpfen wild durcheinander, auch deine.", 1, false, false),
+            new WeaponDef(WeaponId.Walker, "Lauf-Robo", "Robo",
+                "Kleiner Robo mit Sprengladung marschiert los, klettert und springt – explodiert beim ersten Kontakt.", 1, false, false),
+            new WeaponDef(WeaponId.SelfDestruct, "Selbstzerstörung", "Boom",
+                "Letzter Ausweg: Deine Figur sprengt sich mit riesiger Explosion in die Luft.", 1, false, false, false),
         };
+
+        /// <summary>Feste Gruppen und Reihenfolge der Waffenleiste (eigene Mod-Waffen kommen als letzte Gruppe dazu).</summary>
+        public static readonly string[] GroupNames = { "Schießen", "Werfen", "Spezial", "Bewegen", "Bauen & Heilen" };
+        public static readonly WeaponId[][] Groups =
+        {
+            new[] { WeaponId.Rivet, WeaponId.Shotgun, WeaponId.Tesla, WeaponId.Swapper },
+            new[] { WeaponId.Grenade, WeaponId.Bouncer, WeaponId.MagnetBomb, WeaponId.Vortex, WeaponId.Barrel, WeaponId.Mine },
+            new[] { WeaponId.ScrapRain, WeaponId.Walker, WeaponId.Hammer, WeaponId.Blower, WeaponId.Quake, WeaponId.SelfDestruct },
+            new[] { WeaponId.Jetpack, WeaponId.Grapple, WeaponId.Teleport, WeaponId.Torch, WeaponId.Drill },
+            new[] { WeaponId.Girder, WeaponId.Repair },
+        };
+
+        /// <summary>Gruppe einer Waffe (Index in GroupNames, eigene Waffen = GroupNames.Length).</summary>
+        public static int GroupOf(int weapon)
+        {
+            for (int g = 0; g < Groups.Length; g++)
+                foreach (var id in Groups[g]) if ((int)id == weapon) return g;
+            return GroupNames.Length;
+        }
+
+        /// <summary>Alle Waffen in Anzeigereihenfolge: Gruppen nacheinander, dann eigene Waffen, dann evtl. vergessene.</summary>
+        public static System.Collections.Generic.List<int> DisplayOrder()
+        {
+            var l = new System.Collections.Generic.List<int>();
+            foreach (var g in Groups) foreach (var id in g) if ((int)id < WeaponCount && !l.Contains((int)id)) l.Add((int)id);
+            for (int i = 0; i < WeaponCount; i++) if (!l.Contains(i)) l.Add(i);
+            return l;
+        }
 
         public static readonly GearDef[] Gears =
         {
@@ -250,6 +297,7 @@ namespace Clunks
         /// <summary>Definition einer Waffe – eingebaut oder aus der Mod-Werkstatt.</summary>
         public static WeaponDef Def(int i)
         {
+            if (i < 0 || i >= WeaponCount) return NoneDef;
             if (i < Weapons.Length) return Weapons[Mathf.Max(0, i)];
             if (customDefs == null || customDefs.Length != Cfg.custom.Length)
             {
@@ -300,6 +348,14 @@ namespace Clunks
                         return (touch ? "In die Welt tippen" : "Maus oder WASD") + " = Ziel, " + (touch ? "BEAMEN" : "Shift/Klick") + ". Rot = kein Platz.";
                     case WeaponId.Blower:
                         return aim + " zielen, " + fire + " = Druckluftstoß (Reichweite ca. 10 Figuren).";
+                    case WeaponId.SelfDestruct:
+                        return "Neben die Gegner laufen, " + fire + " = Figur sprengt sich selbst. Kostet sie das Leben!";
+                    case WeaponId.Quake:
+                        return fire + " = Beben auslösen. Trifft alle Figuren auf der Karte.";
+                    case WeaponId.Walker:
+                        return "In Laufrichtung schauen, " + fire + " = Robo losschicken. Er läuft ca. 7 s.";
+                    case WeaponId.Swapper:
+                        return aim + " zielen, " + fire + " = Strahl. Trifft er eine Figur, tauscht ihr die Plätze.";
                 }
             }
             string s = d.Charged
@@ -342,7 +398,7 @@ namespace Clunks
             return a;
         }
 
-        public static bool HasAmmo(TeamState t, int w) => t != null && (t.Ammo[w] < 0 || t.Ammo[w] > 0);
+        public static bool HasAmmo(TeamState t, int w) => t != null && w >= 0 && w < t.Ammo.Length && (t.Ammo[w] < 0 || t.Ammo[w] > 0);
 
         public static Vector2 AimDir(sbyte facing, float aimDeg)
         {

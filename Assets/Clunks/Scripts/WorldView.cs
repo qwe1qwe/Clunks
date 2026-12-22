@@ -209,6 +209,17 @@ namespace Clunks
                 case WeaponId.Barrel:
                     v.Sr = Spr(v.Go.transform, "s", ProcTex.Barrel, Vector3.zero, 15, Color.white);
                     break;
+                case WeaponId.Bouncer:
+                    v.Sr = Spr(v.Go.transform, "s", ProcTex.Circle, Vector3.zero, 15, new Color(0.95f, 0.25f, 0.35f), Vector3.one * 0.5f);
+                    v.Light = Spr(v.Go.transform, "l", ProcTex.SoftCircle, new Vector3(-0.08f, 0.1f, 0f), 16, new Color(1f, 1f, 1f, 0.8f), Vector3.one * 0.22f);
+                    break;
+                case WeaponId.Vortex:
+                    v.Sr = Spr(v.Go.transform, "s", ProcTex.Circle, Vector3.zero, 15, new Color(0.35f, 0.15f, 0.5f), Vector3.one * 0.55f);
+                    v.Light = Spr(v.Go.transform, "l", ProcTex.SoftCircle, Vector3.zero, 14, new Color(0.7f, 0.4f, 1f, 0.6f), Vector3.one * 0.9f);
+                    break;
+                case WeaponId.Walker:
+                    v.Sr = Spr(v.Go.transform, "s", ProcTex.WeaponIcon((int)WeaponId.Walker), new Vector3(0f, 0.15f, 0f), 15, Color.white, Vector3.one * 0.8f);
+                    break;
                 case Defs.CrateWeapon:
                 case Defs.CrateHealth:
                     v.Sr = Spr(v.Go.transform, "s", p.Kind == Defs.CrateHealth ? ProcTex.CrateHealth : ProcTex.CrateWeapon, Vector3.zero, 15, Color.white);
@@ -265,7 +276,7 @@ namespace Clunks
                 v.Arm.localRotation = Quaternion.Euler(0f, 0f, b.Aim);
 
                 // Aktive Figur hält die gewählte Waffe in der Hand
-                int want = (active != null && b.Id == active.Id && w.Phase == Phase.Turn && !w.HasFired) ? (int)w.Weapon : -1;
+                int want = (active != null && b.Id == active.Id && w.Phase == Phase.Turn && !w.HasFired && Defs.IsWeapon(w.Weapon)) ? (int)w.Weapon : -1;
                 if (want != v.ArmIcon)
                 {
                     v.ArmIcon = want;
@@ -386,6 +397,21 @@ namespace Clunks
                         if (flying) pv.Go.transform.Rotate(0f, 0f, -p.Vel.x * dt * 2f);
                         pv.Sr.color = p.Triggered && Mathf.Repeat(time * 14f, 1f) < 0.5f ? new Color(1f, 0.7f, 0.5f) : Color.white;
                         break;
+                    case WeaponId.Bouncer:
+                        if (flying) pv.Go.transform.Rotate(0f, 0f, -p.Vel.x * dt * 6f);
+                        break;
+                    case WeaponId.Vortex:
+                    {
+                        float sp = p.Triggered ? 18f : 3f;
+                        pv.Go.transform.Rotate(0f, 0f, -dt * sp * 60f);
+                        float s2 = p.Triggered ? 1.6f + 0.5f * Mathf.Sin(time * 30f) : 0.9f;
+                        pv.Light.transform.localScale = Vector3.one * s2;
+                        break;
+                    }
+                    case WeaponId.Walker:
+                        pv.Sr.flipX = p.Vel.x < -1f;
+                        pv.Sr.transform.localPosition = new Vector3(0f, 0.15f + Mathf.Abs(Mathf.Sin(time * 14f)) * 0.06f, 0f);
+                        break;
                     case WeaponId.Grenade:
                         if (flying) pv.Go.transform.Rotate(0f, 0f, -p.Vel.x * dt * 4f);
                         pv.Light.enabled = Mathf.Repeat(time * (p.Fuse < 1f ? 10f : 4f), 1f) < 0.5f;
@@ -409,7 +435,7 @@ namespace Clunks
                 }
                 if (Defs.IsCrate(p.Kind)) continue;   // keine Rauchspur, Kamera folgt nicht
 
-                if (flying && p.Kind != WeaponId.Mine && p.Kind != WeaponId.Barrel)
+                if (flying && p.Kind != WeaponId.Mine && p.Kind != WeaponId.Barrel && p.Kind != WeaponId.Walker)
                 {
                     pv.Trail -= dt;
                     if (pv.Trail <= 0f)

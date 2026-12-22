@@ -1559,6 +1559,14 @@ namespace Clunks
             }
             if (anyWeap)
             {
+                // Gruppen-Beschriftung links neben jeder Zeile
+                foreach (var br in barRows)
+                {
+                    if (!br.ShowLabel) continue;
+                    string gn = br.Group < Defs.GroupNames.Length ? Defs.GroupNames[br.Group] : "Eigene Waffen";
+                    GUI.Box(R(br.LabelRect), GUIContent.none, sPanel);
+                    ShadowLabel(R(br.LabelRect), gn, sTinyCenter, new Color(1f, 0.8f, 0.45f));
+                }
                 var def = Defs.Def((int)w.Weapon);
                 var r0 = bWeap[barIdx[0]].R;
                 var rl = bWeap[barIdx[barIdx.Count - 1]].R;
@@ -1576,14 +1584,23 @@ namespace Clunks
             DrawHudBtn(bUp, buildMode ? "Drehen\n+" : (craneMode || tpMode) ? "Ziel\nhoch" : "Zielen\nhoch", bc2);
             DrawHudBtn(bDown, buildMode ? "Drehen\n-" : (craneMode || tpMode) ? "Ziel\nrunter" : "Zielen\nrunter", bc2);
             DrawHudBtn(bJump, w.JetActive ? "Jetpack\naus" : w.ReelActive ? "Seil\nloslassen" : craneMode ? "Richtung\nwechseln" : tpMode ? "–" : "Springen\n(2x Salto)", bc2);
-            string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : tpMode ? "BEAMEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
+            string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : tpMode ? "BEAMEN"
+                             : !Defs.IsWeapon(w.Weapon) ? "WAFFE\nWÄHLEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
             DrawHudBtn(bFire, fireLabel, new Color(0.6f, 0.15f, 0.1f, 0.7f));
             DrawHudBtn(bMenu, "Menü", new Color(0.12f, 0.1f, 0.14f, 0.75f));
             DrawHudBtn(bWeapons, weaponMenu ? "Waffen\nzu" : "Waffen", bc2);
 
             // Waffen-Info: dauerhaft beim Zielen, auf der Seite, in die NICHT gezielt wird; beim Abfeuern weg
             var act = w.Active;
-            if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null)
+            if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null && !Defs.IsWeapon(w.Weapon) && !w.JetActive && w.Countdown <= 0f)
+            {
+                // noch keine Waffe in der Hand: kleiner Hinweis statt Info-Tafel
+                Rect hr = new Rect(VW / 2f - 230f, touchUi ? 74f : 120f, 460f, 34f);
+                GUI.Box(R(hr), GUIContent.none, sPanel);
+                ShadowLabel(R(hr), touchUi ? "Keine Waffe in der Hand – „Waffen“ antippen" : "Keine Waffe in der Hand – Rechtsklick, 1–9 oder Q/E",
+                            sSmallCenter, new Color(1f, 0.85f, 0.5f));
+            }
+            else if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null)
             {
                 int wi = (int)w.Weapon;
                 var cd = Defs.Def(wi);

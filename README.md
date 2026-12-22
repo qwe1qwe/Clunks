@@ -56,13 +56,19 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 - **Schrottgranate** (3×): springt herum und explodiert nach 3 Sekunden.
 - **Magnetbombe** (2×): wird vom nächsten gegnerischen Bot angezogen.
 - **Magnetmine** (2×): haftet am Boden und bleibt über mehrere Runden liegen. Sie wird nach 1,5 s scharf.
-- **Ölfass** (2×): ein geworfenes Fass. Es explodiert heftig, sobald es getroffen wird oder eine Explosion in der Nähe ist.
+- **Ölfass** (1×): ein geworfenes Fass. Es explodiert heftig, sobald es getroffen wird oder eine Explosion in der Nähe ist. Der Zug geht danach weiter.
 - **Funkenschrot** (2×): 5 Sofort-Kugeln mit kurzer Reichweite.
 - **Tesla-Spule** (1×): Blitz, der auf bis zu 4 Bots überspringt, auch auf eigene.
-- **Hydraulikhammer** (∞): Nahkampf mit riesigem Rückstoß.
+- **Hydraulikhammer** (2×): Nahkampf mit kräftigem Rückstoß.
 - **Luftschlag** (1×): Ziel direkt wählen. 5 Bomben fliegen schräg von links oder rechts ein, der Wind versetzt sie leicht.
 - **Reparaturkit** (1×): repariert 35 HP.
-- **Druckluftgebläse** (2×): bläst Figuren, Minen und Fässer kegelförmig weg. Kaum Schaden, aber ideal, um Gegner in die Säure zu pusten.
+- **Druckluftgebläse** (1×): bläst Figuren, Minen und Fässer kegelförmig weg. Kaum Schaden, aber ideal, um Gegner in die Säure zu pusten.
+- **Gummiflummi** (2×): hüpft wie verrückt und explodiert nach 6 Aufprallern (oder 6 s). Wo genau, weiß keiner.
+- **Sogbombe** (2×): zündet nach 3 s, saugt alle Figuren und losen Objekte in der Nähe heran und knallt dann.
+- **Tauschstrahl** (1×): sofortiger Strahl; trifft er eine Figur, tauscht ihr die Plätze.
+- **Schrottbeben** (1×): alle Figuren auf der Karte hüpfen wild durcheinander (auch deine), Gegner nehmen 10 Schaden.
+- **Lauf-Robo** (1×): kleiner Robo mit Sprengladung läuft los, klettert Stufen hoch, springt über Wände (dreht nach ein paar Fehlversuchen um) und explodiert beim ersten Kontakt oder nach 7 s.
+- **Selbstzerstörung** (1×): die eigene Figur sprengt sich mit großer Explosion (70 Schaden, großer Radius) in die Luft. Zählt nicht als Eigentor.
 
 **Werkzeuge** (beenden den Zug nicht)
 - **Stahlträger** (3×): ein Träger in 15°-Schritten. Er ist Brücke, Deckung und Treppe nach oben in einem.
@@ -210,6 +216,8 @@ Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffn
 
 ## Ablauf und Übersicht
 
+- **Waffenleiste in festen Gruppen:** Schießen, Werfen, Spezial, Bewegen, Bauen & Heilen, dann eigene Mod-Waffen – jede Gruppe in einer eigenen Zeile mit Beschriftung, immer in derselben Reihenfolge. Q/E und das Mausrad blättern in dieser Reihenfolge.
+- **Keine Waffe zu Zugbeginn:** Jeder Zug startet ohne Waffe in der Hand, ebenso nach Jetpack, Brenner, Bohrer und Seilwinde. Ein Klick (z. B. ins Browserfenster) schießt also nicht versehentlich, sondern öffnet die Waffenauswahl.
 - **Netzwerk:** Der Spielstand geht 30x pro Sekunde an die Mitspieler, und zwar unzuverlässig-sequenziert: Bei hohem Ping stauen sich keine veralteten Pakete. Eingaben laufen genauso, nur Ereignisse (Explosionen, Gelände, Lobby) gehen zuverlässig. Mitspieler sehen unten links ihren Ping zum Host.
 - **Bereit vor dem Start:** Jeder Mitspieler drückt in der Lobby „Bereit“. Bei jedem Namen steht „bereit“ oder „nicht bereit“. Der Host kann erst starten, wenn alle bereit sind; nach jedem Spiel wird das zurückgesetzt. Spieler am Host-Gerät zählen automatisch als bereit.
 - **Splittergranate** ist standardmäßig dabei (als eigene Waffe in den Mods, abschaltbar): springt, explodiert nach 3 s und verstreut 6 Splitter.

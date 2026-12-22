@@ -39,6 +39,7 @@ namespace Clunks
         EvZap = 59,
         EvGust = 60,
         EvMatchResult = 61,   // Punkte-Abrechnung am Ende eines Matches
+        EvQuake = 64,         // Schrottbeben: Kamera wackelt
         EvPickup = 62,        // Kiste eingesammelt: Position + Text
         EvCrate = 63,         // neue Kiste fällt (Kamera kurz hin)
     }

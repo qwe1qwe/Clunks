@@ -82,6 +82,8 @@ namespace Clunks
         public byte Team;
         public int OwnerBot;
         public bool Frag;          // Splitter einer eigenen Waffe
+        public int Bounces, Jumps; // nur Host: Flummi-Aufpraller, Lauf-Robo-Sprünge
+        public sbyte Dir = 1;      // nur Host: Laufrichtung des Lauf-Robos
     }
 
     /// <summary>
@@ -108,7 +110,7 @@ namespace Clunks
         public float Countdown;          // 3-2-1 vor dem Zug (Kamera zoomt schon auf die Figur)
         public int ActiveBot = -1;
         public float Wind;
-        public WeaponId Weapon;
+        public WeaponId Weapon = Defs.NoWeapon;
         public float Charge;
         public bool Charging;
         public bool HasFired;

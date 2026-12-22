@@ -782,7 +782,7 @@ namespace Clunks
                     if (healed > 0) EmitDamage(b, -healed);
                 }
             w.Wind = Mathf.Round(((float)rng.NextDouble() * 2f - 1f) * 10f) / 10f * Defs.Cfg.wind;
-            w.Weapon = FirstWeapon(nextTeam); // jeder Zug startet mit Waffe 1
+            w.Weapon = Defs.NoWeapon;     // jeder Zug startet ohne Waffe in der Hand
             w.RainDir = 1;
             ResetInput();
         }
@@ -815,12 +815,6 @@ namespace Clunks
             }
         }
 
-        static WeaponId FirstWeapon(TeamState t)
-        {
-            for (int i = 0; i < Defs.WeaponCount; i++)
-                if (Defs.HasAmmo(t, i)) return (WeaponId)i;
-            return WeaponId.Rivet;
-        }
 
         void SelectWeapon(byte id)
         {
@@ -839,7 +833,8 @@ namespace Clunks
             if (w.HasFired) return;
             var def = Defs.Def((int)w.Weapon);
             var team = w.Team(a.Team);
-            if (!Defs.HasAmmo(team, (int)w.Weapon)) { w.Weapon = FirstWeapon(team); return; }
+            if (!Defs.IsWeapon(w.Weapon)) return;   // keine Waffe gewählt: Feuer macht nichts
+            if (!Defs.HasAmmo(team, (int)w.Weapon)) { w.Weapon = Defs.NoWeapon; return; }
 
             if (def.Charged)
             {
@@ -987,6 +982,27 @@ namespace Clunks
                     w.HasTarget = false;
                     break;
                 }
+                case WeaponId.Bouncer:
+                    Spawn(WeaponId.Bouncer, muzzle, dir * sp, a, wm.fuse);
+                    break;
+                case WeaponId.Vortex:
+                    Spawn(WeaponId.Vortex, muzzle, dir * sp, a, wm.fuse);
+                    break;
+                case WeaponId.Swapper:
+                    SwapRay(a, dir, muzzle);
+                    break;
+                case WeaponId.Quake:
+                    QuakeAll(a);
+                    break;
+                case WeaponId.SelfDestruct:
+                    SelfDestruct(a);
+                    break;
+                case WeaponId.Walker:
+                {
+                    var wp = Spawn(WeaponId.Walker, a.Pos + new Vector2(a.Facing * (R + 5f), 2f), new Vector2(a.Facing * wm.speed, 60f), a, wm.fuse);
+                    wp.Dir = a.Facing >= 0 ? (sbyte)1 : (sbyte)-1;
+                    break;
+                }
                 case WeaponId.Blower:
                     Blow(a, dir, wm);
                     break;
@@ -1011,9 +1027,9 @@ namespace Clunks
                 w.Phase = Phase.Retreat;
                 w.Timer = Defs.Retreat(team.Gear);
             }
-            else if (!Defs.HasAmmo(team, (int)def.Id) && (def.Id == WeaponId.Girder || def.Id == WeaponId.Teleport))
+            else if (!Defs.HasAmmo(team, (int)def.Id) && (def.Id == WeaponId.Girder || def.Id == WeaponId.Teleport || def.Id == WeaponId.Barrel))
             {
-                w.Weapon = FirstWeapon(team);
+                w.Weapon = Defs.NoWeapon;
             }
         }
 
@@ -1309,7 +1325,7 @@ namespace Clunks
             w.JetActive = false;
             w.JetFuel = 0f;
             var t = w.ActiveTeam;
-            w.Weapon = t != null ? FirstWeapon(t) : WeaponId.Rivet;
+            w.Weapon = Defs.NoWeapon;
         }
 
         // ---------------- Seilwinde ----------------
@@ -1345,7 +1361,7 @@ namespace Clunks
             var a = w.Active;
             if (a != null) { a.Grounded = false; a.Vel *= 0.6f; }
             var t = w.ActiveTeam;
-            if (t != null && !Defs.HasAmmo(t, (int)WeaponId.Grapple)) w.Weapon = FirstWeapon(t);
+            if (t != null && !Defs.HasAmmo(t, (int)WeaponId.Grapple)) w.Weapon = Defs.NoWeapon;
         }
 
         // ---------------- Druckluftgebläse ----------------
@@ -1423,7 +1439,7 @@ namespace Clunks
 
             // Nur vorwärts, solange vor dem Brenner noch Material ist – sonst nicht "in die Luft laufen", sondern fallen
             bool solidAhead = false;
-            for (float d = 9f; d <= 21f && !solidAhead; d += 4f)
+            for (float d = 9f; d <= 33f && !solidAhead; d += 4f)
             {
                 Vector2 q = a.Pos + torchDir * d;
                 solidAhead = Terrain.SolidAt(q) || Terrain.SolidAt(q + new Vector2(0f, -5f)) || Terrain.SolidAt(q + new Vector2(0f, 5f));
@@ -1448,12 +1464,12 @@ namespace Clunks
                 StepBot(a, dt, 0); // Schwerkraft wie normal, Brenner läuft weiter
             }
 
-            if (w.TorchTime <= 0f || torchStuck > 1.2f || !a.Alive)
+            if (w.TorchTime <= 0f || torchStuck > 2f || !a.Alive)
             {
                 w.TorchTime = 0f;
                 w.Drilling = false;
                 a.Grounded = false;
-                w.Weapon = FirstWeapon(w.Team(a.Team));
+                w.Weapon = Defs.NoWeapon;
             }
         }
 
@@ -1684,6 +1700,28 @@ namespace Clunks
                         if (p.Fuse <= 0f) explode = true;
                         else MoveBounce(p, dt, 0.45f);
                         break;
+                    case WeaponId.Bouncer:
+                        p.Fuse -= dt;
+                        if (MoveBounce(p, dt, 0.84f, -1f, 0f)) p.Bounces++;
+                        if (p.Fuse <= 0f || p.Bounces >= 6 || p.Resting) explode = true;
+                        break;
+                    case WeaponId.Vortex:
+                        p.Fuse -= dt;
+                        if (!p.Triggered)
+                        {
+                            MoveBounce(p, dt, 0.3f);
+                            if (p.Fuse <= 0f) { p.Triggered = true; p.Fuse = 0.7f; p.Vel = Vector2.zero; Suck(p, true, dt); }
+                        }
+                        else
+                        {
+                            Suck(p, false, dt);
+                            if (p.Fuse <= 0f) explode = true;
+                        }
+                        break;
+                    case WeaponId.Walker:
+                        p.Fuse -= dt;
+                        explode = p.Fuse <= 0f || StepWalker(p, dt);
+                        break;
                     case WeaponId.Barrel:
                         if (p.Triggered)
                         {
@@ -1755,7 +1793,7 @@ namespace Clunks
                     else
                     {
                         var em = Defs.Cfg.W(p.Kind);
-                        byte style = (p.Kind == WeaponId.Grenade || p.Kind == WeaponId.Barrel) ? (byte)3 : (byte)0;
+                        byte style = (p.Kind == WeaponId.Grenade || p.Kind == WeaponId.Barrel || p.Kind == WeaponId.Walker || p.Kind == WeaponId.Vortex) ? (byte)3 : (byte)0;
                         Explode(p.Pos, em.radius, em.damage, style);
                     }
                 }
@@ -1787,11 +1825,12 @@ namespace Clunks
             return false;
         }
 
-        void MoveBounce(ProjState p, float dt, float restitution, float g = -1f, float windAcc = float.NaN)
+        /// <returns>true, wenn das Geschoss in diesem Schritt abgeprallt ist</returns>
+        bool MoveBounce(ProjState p, float dt, float restitution, float g = -1f, float windAcc = float.NaN)
         {
             if (p.Resting)
             {
-                if (Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))) return;
+                if (Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))) return false;
                 p.Resting = false;
             }
             if (g < 0f) g = Defs.Gravity;
@@ -1808,11 +1847,171 @@ namespace Clunks
                     Vector2 n = Terrain.NormalAt(p.Pos);
                     p.Vel = Vector2.Reflect(p.Vel, n) * restitution;
                     if (p.Vel.magnitude < 25f) { p.Vel = Vector2.zero; p.Resting = true; }
-                    return;
+                    return true;
                 }
-                if (BounceOffBot(p, np, Mathf.Max(restitution, 0.3f))) return;
+                if (BounceOffBot(p, np, Mathf.Max(restitution, 0.3f))) return true;
                 p.Pos = np;
             }
+            return false;
+        }
+
+        // ---------------- Neue Spaßwaffen ----------------
+
+        /// <summary>Sogbombe: zieht Figuren und lose Objekte zur Bombe (erst ein Ruck, dann ständiger Sog bis zum Knall).</summary>
+        void Suck(ProjState p, bool first, float dt)
+        {
+            const float range = 210f;
+            foreach (var b in World.Bots)
+            {
+                if (!b.Alive || b.Sunk) continue;
+                Vector2 d = p.Pos - b.Pos;
+                float dist = d.magnitude;
+                if (dist > range || dist < 2f) continue;
+                Vector2 n = d / dist;
+                float k = Defs.KnockMul(World.Team(b.Team).Gear);
+                if (first)
+                {
+                    float sp = Mathf.Lerp(200f, 420f, dist / range);
+                    b.Vel = (n * sp + Vector2.up * 110f) * k;
+                    b.Grounded = false;
+                    b.Pos.y += 1f;
+                }
+                else if (!b.Grounded) b.Vel += n * 700f * dt * k;
+            }
+            if (!first) return;
+            foreach (var o in World.Projs)
+            {
+                if (o == p || Defs.IsCrate(o.Kind)) continue;
+                Vector2 d = p.Pos - o.Pos;
+                float dist = d.magnitude;
+                if (dist > range || dist < 2f) continue;
+                o.Resting = false;
+                o.Vel = d / dist * Mathf.Lerp(180f, 380f, dist / range) + Vector2.up * 90f;
+            }
+            Emit(MsgIO.Build(MsgType.EvGust, wr =>
+            {
+                wr.WriteV2(p.Pos + Vector2.right * 0f);
+                wr.Write((sbyte)0); wr.Write((sbyte)100);
+                wr.Write((short)40);
+            }));
+            EmitPickup(p.Pos + new Vector2(0f, 26f), "SCHLÜRF!");
+        }
+
+        /// <summary>Lauf-Robo: läuft am Boden entlang, klettert kleine Stufen, springt über Wände; true = explodieren.</summary>
+        bool StepWalker(ProjState p, float dt)
+        {
+            var w = World;
+            var wm = Defs.Cfg.W(WeaponId.Walker);
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b.Sunk) continue;
+                if (b.Id == p.OwnerBot && p.Age < 1.5f) continue;
+                if ((b.Pos - p.Pos).sqrMagnitude < (R + 6f) * (R + 6f)) return true;
+            }
+            foreach (var o in w.Projs)
+                if (o != p && (o.Kind == WeaponId.Barrel || o.Kind == WeaponId.Mine) && (o.Pos - p.Pos).sqrMagnitude < 10f * 10f) return true;
+
+            bool grounded = p.Vel.y <= 0f && Terrain.SolidAt(p.Pos + new Vector2(0f, -3f));
+            if (!grounded)
+            {
+                p.Resting = false;
+                MoveBounce(p, dt, 0.05f, -1f, 0f);
+                if (p.Resting) p.Vel = Vector2.zero;
+                return false;
+            }
+
+            float step = p.Dir * wm.speed * dt;
+            float nx = p.Pos.x + step;
+            int climb = -1;
+            for (int up = 0; up <= 9; up++)
+            {
+                if (!Terrain.SolidAt(new Vector2(nx, p.Pos.y + up)) && !Terrain.SolidAt(new Vector2(nx, p.Pos.y + up + 6f)))
+                { climb = up; break; }
+            }
+            if (climb >= 0)
+            {
+                p.Pos = new Vector2(nx, p.Pos.y + climb);
+                for (int k = 0; k < 10 && !Terrain.SolidAt(p.Pos + new Vector2(0f, -2f)); k++) p.Pos.y -= 1f;
+                p.Vel = new Vector2(p.Dir * wm.speed, 0f);
+                p.Resting = false;
+            }
+            else
+            {
+                // Wand: hochspringen; nach mehreren erfolglosen Sprüngen umdrehen
+                p.Jumps++;
+                if (p.Jumps > 3) { p.Dir = (sbyte)-p.Dir; p.Jumps = 0; }
+                p.Vel = new Vector2(p.Dir * wm.speed * 1.3f, 340f);
+                p.Pos.y += 2f;
+                p.Resting = false;
+            }
+            return false;
+        }
+
+        /// <summary>Tauschstrahl: sofortiger Strahl, die erste getroffene Figur tauscht mit dem Schützen den Platz.</summary>
+        void SwapRay(BotState a, Vector2 dir, Vector2 from)
+        {
+            var w = World;
+            var wm = Defs.Cfg.W(WeaponId.Swapper);
+            Vector2 p = from;
+            BotState hit = null;
+            for (float d = 0f; d < Mathf.Max(60f, wm.speed); d += 2f)
+            {
+                p = from + dir * d;
+                if (Terrain.SolidAt(p)) break;
+                foreach (var b in w.Bots)
+                {
+                    if (!b.Alive || b.Sunk || b == a) continue;
+                    if ((b.Pos - p).sqrMagnitude < (R + 2f) * (R + 2f)) { hit = b; break; }
+                }
+                if (hit != null) break;
+            }
+            EmitTracer(from, p);
+            if (hit == null) { EmitPickup(p + new Vector2(0f, 14f), "Daneben!"); return; }
+            Vector2 tmp = a.Pos;
+            a.Pos = hit.Pos; hit.Pos = tmp;
+            a.Vel = Vector2.zero; hit.Vel = Vector2.zero;
+            a.Grounded = false; hit.Grounded = false;
+            EmitPickup(a.Pos + new Vector2(0f, 24f), "Getauscht!");
+            EmitPickup(hit.Pos + new Vector2(0f, 24f), "Getauscht!");
+        }
+
+        /// <summary>Selbstzerstörung: große Explosion an der eigenen Figur, die dabei stirbt (zählt nicht als Eigentor).</summary>
+        void SelfDestruct(BotState a)
+        {
+            var wm = Defs.Cfg.W(WeaponId.SelfDestruct);
+            int hp = Mathf.Max(1, Mathf.CeilToInt(a.Hp));
+            a.KilledBy = 255;          // kein Team bekommt Kill/Eigentor
+            a.Hp = 0f;
+            EmitDamage(a, hp);
+            a.Alive = false;           // die eigene Explosion trifft die Figur nicht nochmal
+            Explode(a.Pos, wm.radius, wm.damage, 3);
+            a.Alive = true;            // Todesablauf (Zoom + Explosion) übernimmt der normale Ablauf
+            EmitPickup(a.Pos + new Vector2(0f, 30f), "FÜR DEN SCHROTT!");
+            EnterSettle();
+        }
+
+        /// <summary>Schrottbeben: alle Figuren und losen Objekte hüpfen zufällig, Gegner nehmen etwas Schaden.</summary>
+        void QuakeAll(BotState a)
+        {
+            var w = World;
+            var wm = Defs.Cfg.W(WeaponId.Quake);
+            foreach (var b in w.Bots)
+            {
+                if (!b.Alive || b.Sunk) continue;
+                float sx = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float sy = 0.7f + 0.5f * (float)rng.NextDouble();
+                b.Vel += new Vector2(sx * wm.speed * 0.6f, wm.speed * sy) * Defs.KnockMul(w.Team(b.Team).Gear);
+                b.Grounded = false;
+                b.Pos.y += 1f;
+                if (b != a && wm.damage > 0f) Damage(b, Mathf.RoundToInt(wm.damage));
+            }
+            foreach (var o in w.Projs)
+            {
+                if (Defs.IsCrate(o.Kind)) continue;
+                o.Resting = false;
+                o.Vel += new Vector2((float)(rng.NextDouble() * 2.0 - 1.0) * 80f, 160f);
+            }
+            Emit(MsgIO.Build(MsgType.EvQuake, null));
         }
 
         /// <summary>Springende Geschosse (Granate, Fass, Mine …) prallen an Figuren ab statt durch sie durchzufliegen.</summary>
