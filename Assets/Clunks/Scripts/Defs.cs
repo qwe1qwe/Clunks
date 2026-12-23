@@ -85,6 +85,7 @@ namespace Clunks
         {
             Cfg = c;
             customDefs = null;
+            effExtras = null;
             MapW = c.MapW;
             MapH = c.MapH;
             Gravity = c.gravity;
@@ -190,6 +191,11 @@ namespace Clunks
         /// <summary>Gruppe einer Waffe (Index in GroupNames, eigene Waffen = GroupNames.Length).</summary>
         public static int GroupOf(int weapon)
         {
+            if (IsCustom(weapon) && weapon < WeaponCount)
+            {
+                int gi = System.Array.IndexOf(GroupNames, Custom(weapon).group);
+                return gi >= 0 ? gi : GroupNames.Length;
+            }
             for (int g = 0; g < Groups.Length; g++)
                 foreach (var id in Groups[g]) if ((int)id == weapon) return g;
             return GroupNames.Length;
@@ -199,7 +205,11 @@ namespace Clunks
         public static System.Collections.Generic.List<int> DisplayOrder()
         {
             var l = new System.Collections.Generic.List<int>();
-            foreach (var g in Groups) foreach (var id in g) if ((int)id < WeaponCount && !l.Contains((int)id)) l.Add((int)id);
+            for (int g = 0; g < Groups.Length; g++)
+            {
+                foreach (var id in Groups[g]) if ((int)id < WeaponCount && !l.Contains((int)id)) l.Add((int)id);
+                for (int i = Weapons.Length; i < WeaponCount; i++) if (GroupOf(i) == g && !l.Contains(i)) l.Add(i);
+            }
             for (int i = 0; i < WeaponCount; i++) if (!l.Contains(i)) l.Add(i);
             return l;
         }
@@ -286,11 +296,43 @@ namespace Clunks
 
         // ---------------- eingebaute + eigene Waffen ----------------
 
+        // Index-Schema: [eingebaute Waffen][Arsenal (30 Extra-Waffen)][eigene Mod-Waffen]
+        public static readonly CustomWeapon[] Extras = ExtraWeapons.Create();
         public static int BuiltinCount => Weapons.Length;
-        public static int WeaponCount => Weapons.Length + Cfg.custom.Length;
-        public static int WeaponCountFor(ModConfig c) => Weapons.Length + c.custom.Length;
+        public static int ExtraBase => Weapons.Length;
+        public static int CustomBase => Weapons.Length + Extras.Length;
+        public static int WeaponCount => CustomBase + Cfg.custom.Length;
+        public static int WeaponCountFor(ModConfig c) => CustomBase + c.custom.Length;
+        /// <summary>Läuft über den Baukasten (Arsenal oder eigene Waffe).</summary>
         public static bool IsCustom(int i) => i >= Weapons.Length;
-        public static CustomWeapon Custom(int i) => Cfg.custom[i - Weapons.Length];
+        public static bool IsExtra(int i) => i >= ExtraBase && i < CustomBase;
+
+        static CustomWeapon[] effExtras;
+        /// <summary>Baukasten-Definition – bei Arsenal-Waffen mit den Lobby-Werten (Munition, Schaden, …).</summary>
+        public static CustomWeapon Custom(int i)
+        {
+            if (IsExtra(i))
+            {
+                if (effExtras == null)
+                {
+                    effExtras = new CustomWeapon[Extras.Length];
+                    for (int k = 0; k < Extras.Length; k++)
+                    {
+                        var c = Extras[k].Clone();
+                        var m = Cfg.extras != null && k < Cfg.extras.Length ? Cfg.extras[k] : null;
+                        if (m != null) { c.ammo = m.ammo; c.damage = m.damage; c.radius = m.radius; c.speed = m.speed; c.fuse = m.fuse; c.crates = m.crates; }
+                        effExtras[k] = c;
+                    }
+                }
+                return effExtras[i - ExtraBase];
+            }
+            return Cfg.custom[i - CustomBase];
+        }
+
+        /// <summary>Darf die Waffe in Versorgungskisten auftauchen?</summary>
+        public static bool InCrates(int i) => IsCustom(i) ? Custom(i).crates : Cfg.weapons[i].crates;
+        /// <summary>Start-Munition laut Lobby (0 = nur aus Kisten).</summary>
+        public static int StartAmmo(int i) => IsCustom(i) ? Custom(i).ammo : Cfg.weapons[i].ammo;
 
         static WeaponDef[] customDefs;
 
@@ -299,14 +341,16 @@ namespace Clunks
         {
             if (i < 0 || i >= WeaponCount) return NoneDef;
             if (i < Weapons.Length) return Weapons[Mathf.Max(0, i)];
-            if (customDefs == null || customDefs.Length != Cfg.custom.Length)
+            int nc = WeaponCount - Weapons.Length;
+            if (customDefs == null || customDefs.Length != nc)
             {
-                customDefs = new WeaponDef[Cfg.custom.Length];
+                customDefs = new WeaponDef[nc];
                 for (int k = 0; k < customDefs.Length; k++)
                 {
-                    var c = Cfg.custom[k];
+                    var c = Custom(Weapons.Length + k);
                     bool beam = c.behavior == "Strahl";
-                    string desc = BehaviorDesc(c.behavior) + (c.clusters > 0 ? " + " + c.clusters + " Splitter" : "") + "  (eigene Waffe)";
+                    string desc = !string.IsNullOrEmpty(c.desc) ? c.desc
+                        : BehaviorDesc(c.behavior) + (c.clusters > 0 ? " + " + c.clusters + " Splitter" : "") + "  (eigene Waffe)";
                     customDefs[k] = new WeaponDef((WeaponId)(Weapons.Length + k), c.name, c.shortName, desc, c.ammo, !beam, true, c.endsTurn);
                 }
             }

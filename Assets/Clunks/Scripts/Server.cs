@@ -389,7 +389,7 @@ namespace Clunks
             w.AcidLevel = Defs.AcidStart;
             w.WeaponEnabled = new bool[Defs.WeaponCount];
             for (int i = 0; i < w.WeaponEnabled.Length; i++)
-                w.WeaponEnabled[i] = Defs.IsCustom(i) ? Defs.Custom(i).ammo != 0 : cfg.weapons[i].ammo != 0;
+                w.WeaponEnabled[i] = Defs.StartAmmo(i) != 0 || Defs.InCrates(i);   // gibt es in diesem Match (Start oder Kiste)
             foreach (var lt in LobbyTeams)
             {
                 var t = new TeamState
@@ -1054,27 +1054,174 @@ namespace Clunks
         void FireCustom(BotState a, int idx, Vector2 dir, Vector2 muzzle, float power)
         {
             var c = Defs.Custom(idx);
-            if (c.behavior == "Strahl")
+            int n = Mathf.Max(1, c.count);
+            for (int k = 0; k < n; k++)
             {
-                // Sofortiger Strahl bis zum ersten Treffer
-                Vector2 p = muzzle;
-                bool hit = false;
-                for (float d = 0f; d < c.speed && !hit; d += 2f)
-                {
-                    p = muzzle + dir * d;
-                    if (Terrain.SolidAt(p)) hit = true;
-                    else
-                        foreach (var b in World.Bots)
-                            if (b.Alive && b != a && (b.Pos - p).sqrMagnitude < (R + 1.5f) * (R + 1.5f)) { hit = true; break; }
-                }
-                EmitTracer(muzzle, p);
-                if (hit) Explode(p, c.radius, c.damage, c.radius < 12 ? (byte)1 : (byte)0);
-                if (hit && c.clusters > 0) SpawnFrags(idx, p, a, c.clusters);
-                return;
+                float off = (k - (n - 1) * 0.5f) * c.spread;
+                Vector2 d = n > 1 ? Rotate(dir, off + (float)(rng.NextDouble() - 0.5) * c.spread * 0.3f) : dir;
+                if (c.behavior == "Strahl") { FireBeam(a, idx, c, d, muzzle); continue; }
+                float sp = Mathf.Lerp(c.speed * 0.25f, c.speed, power);
+                float fuse = (c.behavior == "Granate" || c.behavior == "Mine") ? c.fuse : 0f;
+                var pr = Spawn((WeaponId)idx, muzzle, d * sp, a, fuse);
+                pr.DrillLeft = c.drill;
             }
-            float sp = Mathf.Lerp(c.speed * 0.25f, c.speed, power);
-            float fuse = (c.behavior == "Granate" || c.behavior == "Mine") ? c.fuse : 0f;
-            Spawn((WeaponId)idx, muzzle, dir * sp, a, fuse);
+        }
+
+        /// <summary>Sofortiger Strahl bis zum ersten Treffer (mit „drill“ schneidet er erst einen Tunnel).</summary>
+        void FireBeam(BotState a, int idx, CustomWeapon c, Vector2 dir, Vector2 muzzle)
+        {
+            Vector2 p = muzzle;
+            bool hit = false;
+            float drillLeft = c.drill, acc = 0f;
+            int tunnel = Mathf.Max(6, c.radius / 2);
+            for (float d = 0f; d < c.speed && !hit; d += 2f)
+            {
+                p = muzzle + dir * d;
+                foreach (var b in World.Bots)
+                    if (b.Alive && b != a && (b.Pos - p).sqrMagnitude < (R + 1.5f) * (R + 1.5f)) { hit = true; break; }
+                if (hit) break;
+                if (Terrain.SolidAt(p))
+                {
+                    if (drillLeft <= 0f) { hit = true; break; }
+                    drillLeft -= 2f;
+                    acc += 2f;
+                    if (acc >= tunnel * 0.7f) { acc = 0f; Explode(p, tunnel, 0f, 5); }
+                    if (drillLeft <= 0f) { hit = true; break; }
+                }
+            }
+            EmitTracer(muzzle, p);
+            if (hit) CustomImpact(idx, c, p, a, false);
+        }
+
+        // Explosions-Zusätze für den Baukasten (werden nur während CustomImpact gesetzt)
+        float expKnock = 1f;
+        bool expNoCarve;
+
+        /// <summary>Einschlag einer Baukasten-Waffe mit allen Zusatz-Effekten.</summary>
+        void CustomImpact(int idx, CustomWeapon c, Vector2 pos, BotState owner, bool frag)
+        {
+            expKnock = c.knock;
+            expNoCarve = !c.carve;
+            try
+            {
+                if (frag)
+                {
+                    Explode(pos, Mathf.Max(8, c.radius / 2), c.heal ? 0f : c.clusterDamage, c.carve ? (byte)1 : (byte)6);
+                    return;
+                }
+                if (c.heal)
+                {
+                    HealArea(pos, Mathf.Max(6, c.radius), c.damage);
+                }
+                else if (c.damage > 0f || (c.carve && c.radius > 0))
+                {
+                    byte style = !c.carve ? (byte)6 : c.radius >= 34 ? (byte)3 : c.radius < 12 ? (byte)1 : (byte)0;
+                    Explode(pos, c.radius, c.damage, style);
+                }
+                if (c.quake) QuakeArea(pos, Mathf.Max(160f, c.radius * 5f));
+                if (c.girder) BuildGirder(Mathf.RoundToInt(pos.x), Mathf.RoundToInt(pos.y + 4f), 0);
+                if (c.teleport && owner != null && owner.Alive) TeleportTo(owner, pos);
+                if (c.clusters > 0) SpawnFrags(idx, pos, owner ?? World.Bots[0], c.clusters);
+            }
+            finally
+            {
+                expKnock = 1f;
+                expNoCarve = false;
+            }
+        }
+
+        void HealArea(Vector2 pos, int r, float amount)
+        {
+            int total = 0;
+            foreach (var b in World.Bots)
+            {
+                if (!b.Alive || b.Sunk || b.Hp <= 0f) continue;
+                float d = Vector2.Distance(b.Pos, pos);
+                float reach = r + R + 4f;
+                if (d >= reach) continue;
+                float before = b.Hp;
+                b.Hp = Mathf.Min(b.MaxHp, b.Hp + amount * (0.6f + 0.4f * (1f - d / reach)));
+                int healed = Mathf.RoundToInt(b.Hp - before);
+                if (healed > 0) { EmitDamage(b, -healed); total += healed; }
+            }
+            Emit(MsgIO.Build(MsgType.EvExplosion, wr =>
+            {
+                wr.Write(Mathf.RoundToInt(pos.x)); wr.Write(Mathf.RoundToInt(pos.y));
+                wr.Write((short)Mathf.Min(r, 40)); wr.Write((byte)7);
+            }));
+            EmitPickup(pos + new Vector2(0f, 20f), total > 0 ? "Heilung!" : "Niemand geheilt");
+        }
+
+        void TeleportTo(BotState b, Vector2 pos)
+        {
+            for (int up = 4; up <= 80; up += 3)
+            {
+                Vector2 q = pos + new Vector2(0f, up);
+                if (Defs.TeleportFits(Terrain, Mathf.RoundToInt(World.AcidLevel), q))
+                {
+                    b.Pos = q;
+                    b.Vel = Vector2.zero;
+                    b.Grounded = false;
+                    EmitPickup(q + new Vector2(0f, 22f), "Gebeamt!");
+                    return;
+                }
+            }
+            EmitPickup(pos + new Vector2(0f, 16f), "Kein Platz zum Beamen!");
+        }
+
+        void QuakeArea(Vector2 pos, float range)
+        {
+            foreach (var b in World.Bots)
+            {
+                if (!b.Alive || b.Sunk) continue;
+                float d = Vector2.Distance(b.Pos, pos);
+                if (d > range) continue;
+                float f = 1f - d / range * 0.6f;
+                b.Vel += new Vector2((float)(rng.NextDouble() * 2.0 - 1.0) * 150f, 220f + (float)rng.NextDouble() * 120f) * f * Defs.KnockMul(World.Team(b.Team).Gear);
+                b.Grounded = false;
+                b.Pos.y += 1f;
+            }
+            Emit(MsgIO.Build(MsgType.EvQuake, null));
+        }
+
+        /// <summary>Zerplatzen im Flug: Splitter fliegen in Flugrichtung weiter.</summary>
+        void SplitInAir(ProjState p, CustomWeapon c)
+        {
+            var owner = World.Bot(p.OwnerBot) ?? World.Bots[0];
+            int n = Mathf.Max(1, c.clusters);
+            float baseSp = Mathf.Max(120f, p.Vel.magnitude * 0.9f);
+            for (int k = 0; k < n; k++)
+            {
+                float off = n == 1 ? 0f : Mathf.Lerp(-28f, 28f, k / (n - 1f));
+                var v = Rotate(p.Vel.sqrMagnitude > 1f ? p.Vel.normalized : Vector2.up, off) * baseSp * (0.85f + 0.3f * (float)rng.NextDouble());
+                var f = Spawn(p.Kind, p.Pos, v, owner, 0f);
+                f.Frag = true;
+            }
+            p.Remove = true;
+            Emit(MsgIO.Build(MsgType.EvExplosion, wr =>
+            {
+                wr.Write(Mathf.RoundToInt(p.Pos.x)); wr.Write(Mathf.RoundToInt(p.Pos.y));
+                wr.Write((short)8); wr.Write((byte)5);
+            }));
+        }
+
+        /// <summary>Baukasten „drill“: im Gelände geradeaus weiterbohren. true = jetzt explodieren.</summary>
+        bool DrillStep(ProjState p, CustomWeapon c, float dt, out bool handled)
+        {
+            handled = false;
+            if (p.DrillLeft <= 0f) return false;
+            Vector2 np = p.Pos + p.Vel * dt;
+            if (!Terrain.SolidAt(np) && !Terrain.SolidAt(p.Pos)) return false;
+            handled = true;
+            foreach (var b in World.Bots)
+                if (b.Alive && !b.Sunk && b.Id != p.OwnerBot && (b.Pos - np).sqrMagnitude < (R + 2f) * (R + 2f)) return true;
+            float dist = (np - p.Pos).magnitude;
+            p.Pos = np;
+            p.DrillLeft -= dist;
+            p.DrillAcc += dist;
+            int tunnel = Mathf.Max(7, c.radius / 3);
+            if (p.DrillAcc >= tunnel * 0.7f) { p.DrillAcc = 0f; Explode(p.Pos, tunnel, 0f, 5); }
+            return p.DrillLeft <= 0f;
         }
 
         void SpawnFrags(int idx, Vector2 pos, BotState owner, int count)
@@ -1119,13 +1266,29 @@ namespace Clunks
                 p.Vel += new Vector2(wind * 0.5f, -Defs.Gravity) * dt;
                 return MoveImpact(p, dt);
             }
+            if (c.splitTime > 0f && p.Age >= c.splitTime && c.behavior != "Mine")
+            {
+                SplitInAir(p, c);
+                return false;
+            }
+            if (c.drill > 0f && c.behavior != "Granate" && c.behavior != "Mine")
+            {
+                bool handled;
+                bool boom = DrillStep(p, c, dt, out handled);
+                if (handled) return boom;
+            }
             switch (c.behavior)
             {
                 case "Granate":
                     p.Fuse -= dt;
                     if (p.Fuse <= 0f) return true;
-                    MoveBounce(p, dt, c.bounce, g, wind * 0.5f);
-                    return false;
+                    if (c.bounce <= 0.01f && p.Resting) return false;   // Klebebombe: bleibt, wo sie ist
+                    if (MoveBounce(p, dt, c.bounce, g, wind * 0.5f))
+                    {
+                        p.Bounces++;
+                        if (c.bounce <= 0.01f) { p.Vel = Vector2.zero; p.Resting = true; }
+                    }
+                    return c.bounces > 0 && p.Bounces >= c.bounces;
                 case "Rakete":
                     if (p.Age < c.fuel && p.OwnerBot == w.ActiveBot && (w.Phase == Phase.Turn || w.Phase == Phase.Retreat))
                     {
@@ -1702,7 +1865,7 @@ namespace Clunks
                         break;
                     case WeaponId.Bouncer:
                         p.Fuse -= dt;
-                        if (MoveBounce(p, dt, 0.84f, -1f, 0f)) p.Bounces++;
+                        if (MoveBounce(p, dt, 0.84f, float.NaN, 0f)) p.Bounces++;
                         if (p.Fuse <= 0f || p.Bounces >= 6 || p.Resting) explode = true;
                         break;
                     case WeaponId.Vortex:
@@ -1772,7 +1935,7 @@ namespace Clunks
                     EmitSplash(p.Pos);
                     continue;
                 }
-                if (p.Pos.x < -900f || p.Pos.x > Defs.MapW + 900f)
+                if (p.Remove || p.Pos.x < -900f || p.Pos.x > Defs.MapW + 900f)
                 {
                     w.Projs.RemoveAt(i);
                     continue;
@@ -1783,12 +1946,7 @@ namespace Clunks
                     if (Defs.IsCustom((int)p.Kind))
                     {
                         var cw = Defs.Custom((int)p.Kind);
-                        if (p.Frag) Explode(p.Pos, Mathf.Max(8, cw.radius / 2), cw.clusterDamage, 1);
-                        else
-                        {
-                            Explode(p.Pos, cw.radius, cw.damage, cw.radius >= 34 ? (byte)3 : (byte)0);
-                            if (cw.clusters > 0) SpawnFrags((int)p.Kind, p.Pos, w.Bot(p.OwnerBot) ?? w.Bots[0], cw.clusters);
-                        }
+                        CustomImpact((int)p.Kind, cw, p.Pos, w.Bot(p.OwnerBot), p.Frag);
                     }
                     else
                     {
@@ -1826,14 +1984,14 @@ namespace Clunks
         }
 
         /// <returns>true, wenn das Geschoss in diesem Schritt abgeprallt ist</returns>
-        bool MoveBounce(ProjState p, float dt, float restitution, float g = -1f, float windAcc = float.NaN)
+        bool MoveBounce(ProjState p, float dt, float restitution, float g = float.NaN, float windAcc = float.NaN)
         {
             if (p.Resting)
             {
                 if (Terrain.SolidAt(p.Pos + new Vector2(0f, -3f))) return false;
                 p.Resting = false;
             }
-            if (g < 0f) g = Defs.Gravity;
+            if (float.IsNaN(g)) g = Defs.Gravity;
             if (float.IsNaN(windAcc)) windAcc = World.Wind * 60f;
             p.Vel += new Vector2(windAcc, -g) * dt;
             float dist = p.Vel.magnitude * dt;
@@ -1915,7 +2073,7 @@ namespace Clunks
             if (!grounded)
             {
                 p.Resting = false;
-                MoveBounce(p, dt, 0.05f, -1f, 0f);
+                MoveBounce(p, dt, 0.05f, float.NaN, 0f);
                 if (p.Resting) p.Vel = Vector2.zero;
                 return false;
             }
@@ -2159,7 +2317,7 @@ namespace Clunks
                     // zufällige begrenzte Waffe (eingeschaltet), +1 bzw. +2 Munition
                     var pool = new List<int>();
                     for (int i = 0; i < Defs.WeaponCount; i++)
-                        if (w.WeaponEnabled != null && i < w.WeaponEnabled.Length && w.WeaponEnabled[i] && t.Ammo[i] >= 0) pool.Add(i);
+                        if (w.WeaponEnabled != null && i < w.WeaponEnabled.Length && w.WeaponEnabled[i] && Defs.InCrates(i) && t.Ammo[i] >= 0) pool.Add(i);
                     if (pool.Count == 0) { EmitPickup(p.Pos, "Leere Kiste!"); return true; }
                     int wi = pool[rng.Next(pool.Count)];
                     int add = rng.NextDouble() < 0.3 ? 2 : 1;
@@ -2263,8 +2421,13 @@ namespace Clunks
             var w = World;
             int cx = Mathf.RoundToInt(p.x), cy = Mathf.RoundToInt(p.y);
             bool cut = style == 4;   // Brenner/Bohrer schneiden auch Stahl
-            Terrain.Carve(cx, cy, r, cut);
-            w.Carves.Add(new Vector3Int(cx, cy, cut ? r + ScrapTerrain.CutSteelFlag : r));
+            bool noCarve = expNoCarve || style == 6 || style == 7;
+            if (!noCarve)
+            {
+                Terrain.Carve(cx, cy, r, cut);
+                w.Carves.Add(new Vector3Int(cx, cy, cut ? r + ScrapTerrain.CutSteelFlag : r));
+            }
+            else if (style != 6 && style != 7) style = 6;
             Emit(MsgIO.Build(MsgType.EvExplosion, wr =>
             {
                 wr.Write(cx);
@@ -2288,7 +2451,9 @@ namespace Clunks
                     dir = dir.sqrMagnitude < 0.01f ? Vector2.up : dir.normalized;
                     dir.y += 0.5f;
                     dir.Normalize();
-                    b.Vel += dir * (120f + dmg * 6f) * (0.4f + 0.6f * f) * Defs.KnockMul(t.Gear);
+                    float kb = expKnock;
+                    if (kb < 0f) { dir = (p - b.Pos).normalized; dir.y = Mathf.Max(dir.y, 0.25f); dir.Normalize(); kb = -kb; }
+                    b.Vel += dir * (120f + (kb != 1f ? Mathf.Max(dmg, 30f) : dmg) * 6f) * (0.4f + 0.6f * f) * kb * Defs.KnockMul(t.Gear);
                     b.Grounded = false;
                     b.Pos.y += 1f;
                     Damage(b, Mathf.RoundToInt(amount));

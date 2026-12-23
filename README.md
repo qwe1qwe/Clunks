@@ -216,6 +216,10 @@ Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffn
 
 ## Ablauf und Übersicht
 
+- **Arsenal: 30 Extra-Waffen** (Bolzensalve, Präzisionslaser, Nagelpistole, Plasmawerfer, Schockwelle, Kanonenkugel, Schneidlaser, Dreifach-Flummi, Napalmkanister, Streubombe, Klebebombe, Altölbombe, Quietsche-Ente, Luftballon-Bombe, Mini-Atombombe, Konfettibombe, Sogmine, Springmine, Maulwurfrakete, Bohrgeschoss, Suchschraube, Feuerwerk, Raketensalve, Schlangenrakete, Bebengranate, Katapultbombe, Teleportgranate, Baugranate, Heilgranate, Medi-Strahl). Sie laufen über den Waffen-Baukasten und sind in ihre Gruppen einsortiert.
+- **Waffen-Presets** in der Lobby (Tab „Waffen“): Standard, Klassisch, Chaos, Kistenjagd. Pro Waffe lassen sich Start-Munition und „Kiste: an/aus“ einstellen. Start-Munition „–“ heißt: nicht zu Beginn, aber (wenn „Kiste: an“) in Versorgungskisten.
+- **Waffenleiste zeigt nur, was man gerade hat** (Munition > 0 oder unbegrenzt) – Waffen aus Kisten tauchen dann automatisch auf.
+- **Neue Baukasten-Felder** für eigene Waffen (per Mod-JSON): group, desc, crates, count, spread, bounces, splitTime, knock (negativ = heranziehen), carve, heal, drill, teleport, girder, quake.
 - **Waffenleiste in festen Gruppen:** Schießen, Werfen, Spezial, Bewegen, Bauen & Heilen, dann eigene Mod-Waffen – jede Gruppe in einer eigenen Zeile mit Beschriftung, immer in derselben Reihenfolge. Q/E und das Mausrad blättern in dieser Reihenfolge.
 - **Keine Waffe zu Zugbeginn:** Jeder Zug startet ohne Waffe in der Hand, ebenso nach Jetpack, Brenner, Bohrer und Seilwinde. Ein Klick (z. B. ins Browserfenster) schießt also nicht versehentlich, sondern öffnet die Waffenauswahl.
 - **Netzwerk:** Der Spielstand geht 30x pro Sekunde an die Mitspieler, und zwar unzuverlässig-sequenziert: Bei hohem Ping stauen sich keine veralteten Pakete. Eingaben laufen genauso, nur Ereignisse (Explosionen, Gelände, Lobby) gehen zuverlässig. Mitspieler sehen unten links ihren Ping zum Host.

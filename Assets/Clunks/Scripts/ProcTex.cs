@@ -433,10 +433,9 @@ namespace Clunks
             var pivot = held ? new Vector2(0.15f, 0.5f) : new Vector2(0.5f, 0.5f);
             if (Defs.IsCustom(idx))
             {
-                int k = idx - Defs.BuiltinCount;
-                if (k < Defs.Cfg.custom.Length)
+                if (idx < Defs.WeaponCount)
                 {
-                    var c = Defs.Cfg.custom[k];
+                    var c = Defs.Custom(idx);
                     return IconSprite(c.icon, c.XColor(), pivot);
                 }
                 idx = 0;

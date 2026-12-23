@@ -224,13 +224,23 @@ namespace Clunks
                 else floats[i] = f;
             }
 
-            if (InputBridge.Down(K.Escape) && ui == UiState.Match)
+            if (InputBridge.Down(K.Escape)) HandleEscape();
+        }
+
+        int lastEscFrame = -1;
+
+        /// <summary>Esc: offene Waffenauswahl/Audio schließen, sonst Menü auf/zu. Einmal pro Frame (Input-System und IMGUI melden beide).</summary>
+        void HandleEscape()
+        {
+            if (Time.frameCount == lastEscFrame) return;
+            lastEscFrame = Time.frameCount;
+            if (ui == UiState.Match)
             {
                 if (weaponMenu) weaponMenu = false;
                 else if (audioPanel) audioPanel = false;
                 else paused = !paused;
             }
-            else if (InputBridge.Down(K.Escape) && ui == UiState.Menu && audioPanel) audioPanel = false;
+            else if (ui == UiState.Menu && audioPanel) audioPanel = false;
         }
 
         void LateUpdate()
@@ -530,7 +540,7 @@ namespace Clunks
                     int cy = r.ReadInt32();
                     int rad = r.ReadInt16();
                     byte style = r.ReadByte();
-                    if (server == null && Terrain != null)
+                    if (server == null && Terrain != null && style != 6 && style != 7)
                     {
                         bool cut = style == 4;
                         Terrain.Carve(cx, cy, rad, cut);
@@ -538,6 +548,8 @@ namespace Clunks
                     }
                     if (style == 5) break;   // stilles Freischneiden (Figur steckte fest) – keine Effekte
                     Vector2 ep = new Vector2(cx, cy) / Defs.PPU;
+                    if (style == 7) { Sfx.Play(Snd.Chime, ep, 0.7f); fx.Explosion(ep, rad / Defs.PPU * 0.5f, 1); break; }   // Heilung
+                    if (style == 6) style = 0;   // ohne Krater, sonst wie eine normale Explosion
                     fx.Explosion(ep, rad / Defs.PPU, style);
                     if (style == 4) Sfx.Play(Snd.Crackle, ep, 0.45f);
                     else if (style == 1) Sfx.Play(Snd.ExplSmall, ep, 0.85f);
@@ -695,8 +707,7 @@ namespace Clunks
             bWeap = new HudBtn[Defs.WeaponCount];
             for (int i = 0; i < bWeap.Length; i++) bWeap[i] = new HudBtn();
             barIdx.Clear();
-            foreach (int i in Defs.DisplayOrder())
-                if (i < ws.WeaponEnabled.Length && i < bWeap.Length && ws.WeaponEnabled[i]) barIdx.Add(i);
+            displayOrder = Defs.DisplayOrder();
             floats.Clear();
             rig.SnapTo(new Vector2(Defs.MapW / 2f / Defs.PPU, 32f));
             rig.TargetSize = 16f;
@@ -856,6 +867,14 @@ namespace Clunks
             bMenu.Visible = true;
             bWeapons.Visible = showTouch && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
 
+            // Waffenleiste zeigt nur, was das aktive Team gerade wirklich hat (Munition > 0 oder unbegrenzt)
+            barIdx.Clear();
+            var barTeam = w.ActiveTeam;
+            if (displayOrder != null)
+                foreach (int i in displayOrder)
+                    if (i < bWeap.Length && (barTeam != null ? Defs.HasAmmo(barTeam, i) : i < w.WeaponEnabled.Length && w.WeaponEnabled[i]))
+                        barIdx.Add(i);
+
             // Waffenleiste: je Gruppe eine eigene Zeile (immer gleiche Reihenfolge), am PC unten, mit Touch oben
             float bw = 74f, bh = 58f, gap = 5f, labW = 96f;
             float areaX = 20f, areaW = W - 40f;
@@ -974,7 +993,7 @@ namespace Clunks
 
             LayoutHud();
             UpdateButtons();
-            if (bMenu.Pressed) paused = !paused;
+            // Menü-Knopf wird im OnGUI per Klick ausgewertet (zuverlässiger als die Zeiger-Abfrage)
             if (bWeapons.Pressed) weaponMenu = !weaponMenu;
 
             // Rechtsklick ohne Ziehen = Waffenauswahl auf/zu (Ziehen mit Rechts = Kamera schwenken)
@@ -1169,6 +1188,7 @@ namespace Clunks
         }
 
         bool pHasAbs;
+        List<int> displayOrder;
 
         class BarRow { public int Group, First, Count; public bool ShowLabel; public Rect LabelRect; }
         readonly List<BarRow> barRows = new List<BarRow>();

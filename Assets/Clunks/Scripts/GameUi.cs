@@ -88,6 +88,7 @@ namespace Clunks
                 d();
             }
             EnsureStyles();
+            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape) HandleEscape();
             switch (ui)
             {
                 case UiState.Menu: if (inviteCode != null) DrawInvite(); else if (audioPanel) DrawAudio(); else DrawMenu(); break;
@@ -159,6 +160,16 @@ namespace Clunks
             GUI.color = on ? new Color(0.95f, 0.65f, 0.2f) : new Color(0.5f, 0.5f, 0.5f);
             GUI.DrawTexture(new Rect(bar.x, bar.y + bar.height * 0.3f, bar.width * vol, bar.height * 0.4f), texWhite);
             GUI.color = old;
+            // Balken anklicken oder ziehen setzt die Lautstärke direkt
+            var ev = Event.current;
+            if ((ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag) && bar.Contains(ev.mousePosition))
+            {
+                float nv = Mathf.Clamp01((ev.mousePosition.x - bar.x) / bar.width);
+                nv = Mathf.Round(nv * 20f) / 20f;
+                if (!Mathf.Approximately(nv, vol)) { vol = nv; changed = true; }
+                if (!on && ev.type == EventType.MouseDown) { on = true; changed = true; }
+                ev.Use();
+            }
             GUILayout.Label(Mathf.RoundToInt(vol * 100f) + " %", sCenter, GUILayout.Width(S(90)));
             if (GUILayout.Button("+", sButton, GUILayout.Width(S(56)))) { vol = Mathf.Min(1f, Mathf.Round(vol * 10f + 1f) / 10f); changed = true; }
             GUILayout.EndHorizontal();
@@ -1102,27 +1113,69 @@ namespace Clunks
             return idx == 10 ? -1 : idx;
         }
 
-        static string AmmoText(int v) => v < 0 ? "∞" : v == 0 ? "aus" : v + "x";
+        static string AmmoText(int v) => v < 0 ? "∞" : v == 0 ? "–" : v + "x";
 
         void DrawConfig()
         {
             var c = LobbyCfg;
-            GUILayout.Label("Waffen & Werkzeuge – Munition pro Team" + (IsHost ? "" : " (stellt der Host ein)"), sLabel);
-            for (int i = 0; i < Defs.BuiltinCount; i++)
+            GUILayout.Label("Waffen-Preset" + (IsHost ? "" : " (stellt der Host ein)"), sLabel);
+            GUILayout.BeginHorizontal();
+            foreach (var pn in ModConfig.Presets)
             {
-                var d = Defs.Weapons[i];
-                int ammo = c.weapons[i].ammo;
+                bool cur = c.modName == pn;
+                var oldc = GUI.color;
+                if (cur) GUI.color = new Color(1f, 0.7f, 0.4f);
+                GUI.enabled = IsHost;
+                string pname = pn;
+                if (GUILayout.Button(pn, sButton)) EditCfg(x => x.ApplyPreset(pname));
+                GUI.enabled = true;
+                GUI.color = oldc;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label(PresetInfo(c.modName), sTiny);
+            GUILayout.Space(S(6));
+            GUILayout.Label("Start-Munition pro Team. „–“ = nicht zu Beginn. Mit „Kiste: an“ kann die Waffe trotzdem in Versorgungskisten stecken.", sTiny);
+
+            int lastGroup = -1;
+            foreach (int i in Defs.DisplayOrder())
+            {
+                if (i >= Defs.CustomBase) continue;   // eigene Waffen: siehe Werkstatt
+                bool extra = Defs.IsExtra(i);
+                int k = i - Defs.ExtraBase;
+                var mod = extra ? (k < c.extras.Length ? c.extras[k] : null) : (i < c.weapons.Length ? c.weapons[i] : null);
+                if (mod == null) continue;
+                int g = Defs.GroupOf(i);
+                if (g != lastGroup)
+                {
+                    lastGroup = g;
+                    GUILayout.Space(S(6));
+                    GUILayout.Label(g < Defs.GroupNames.Length ? Defs.GroupNames[g] : "Eigene Waffen", sLabel);
+                }
+                string nm = extra ? Defs.Extras[k].name : Defs.Weapons[i].Name;
+                string desc = extra ? Defs.Extras[k].desc : Defs.Weapons[i].Desc;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(d.Name, sLabel, GUILayout.Width(S(240)));
+                var ir = GUILayoutUtility.GetRect(S(30), S(30), GUILayout.Width(S(30)), GUILayout.Height(S(30)));
+                GUI.DrawTexture(ir, ProcTex.WeaponIcon(i).texture, ScaleMode.ScaleToFit);
+                GUILayout.Label(nm, sLabel, GUILayout.Width(S(210)));
+                int ammo = mod.ammo;
                 if (IsHost)
                 {
-                    int wi = i;
-                    if (GUILayout.Button("-", sButton, GUILayout.Width(S(44)))) EditCfg(x => x.weapons[wi].ammo = StepAmmo(x.weapons[wi].ammo, -1));
-                    GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(70)));
-                    if (GUILayout.Button("+", sButton, GUILayout.Width(S(44)))) EditCfg(x => x.weapons[wi].ammo = StepAmmo(x.weapons[wi].ammo, +1));
+                    int wi = i, ki = k;
+                    bool ex = extra;
+                    if (GUILayout.Button("-", sButton, GUILayout.Width(S(44))))
+                        EditCfg(x => { var m = ex ? x.extras[ki] : x.weapons[wi]; m.ammo = StepAmmo(m.ammo, -1); });
+                    GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(60)));
+                    if (GUILayout.Button("+", sButton, GUILayout.Width(S(44))))
+                        EditCfg(x => { var m = ex ? x.extras[ki] : x.weapons[wi]; m.ammo = StepAmmo(m.ammo, +1); });
+                    if (GUILayout.Button(mod.crates ? "Kiste: an" : "Kiste: aus", sButton, GUILayout.Width(S(130))))
+                        EditCfg(x => { var m = ex ? x.extras[ki] : x.weapons[wi]; m.crates = !m.crates; });
                 }
-                else GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(158)));
-                GUILayout.Label(d.Desc, sTiny);
+                else
+                {
+                    GUILayout.Label(AmmoText(ammo), sCenter, GUILayout.Width(S(148)));
+                    GUILayout.Label(mod.crates ? "Kiste: an" : "Kiste: aus", sCenter, GUILayout.Width(S(130)));
+                }
+                GUILayout.Label(desc, sTiny);
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(S(10));
@@ -1142,6 +1195,18 @@ namespace Clunks
                 else GUILayout.Label(on ? "AN" : "AUS", sCenter, GUILayout.Width(S(158)));
                 GUILayout.Label(g.Desc, sTiny);
                 GUILayout.EndHorizontal();
+            }
+        }
+
+        static string PresetInfo(string p)
+        {
+            switch (p)
+            {
+                case "Standard": return "Alle Grundwaffen und ein paar Arsenal-Waffen von Anfang an, der Rest steckt in Kisten.";
+                case "Klassisch": return "Nur die klassischen Waffen zu Beginn – alles Neue gibt es nur aus Kisten.";
+                case "Chaos": return "Fast alles von Anfang an dabei, mehr Kisten. Wildes Durcheinander!";
+                case "Kistenjagd": return "Nur Niete, Jetpack und ein Träger – alles andere muss man aus Kisten holen (viele Kisten).";
+                default: return "Eigene Einstellung.";
             }
         }
 
@@ -1587,7 +1652,17 @@ namespace Clunks
             string fireLabel = w.JetActive ? "SCHUB\n(halten)" : buildMode ? "BAUEN" : craneMode ? "ABWERFEN" : tpMode ? "BEAMEN"
                              : !Defs.IsWeapon(w.Weapon) ? "WAFFE\nWÄHLEN" : Defs.Def((int)w.Weapon).Charged ? "FEUER\n(halten)" : "FEUER";
             DrawHudBtn(bFire, fireLabel, new Color(0.6f, 0.15f, 0.1f, 0.7f));
-            DrawHudBtn(bMenu, "Menü", new Color(0.12f, 0.1f, 0.14f, 0.75f));
+            DrawHudBtn(bMenu, paused ? "Zurück" : "Menü", new Color(0.12f, 0.1f, 0.14f, 0.75f));
+            {
+                var me = Event.current;
+                if (bMenu.Visible && me.type == EventType.MouseDown && R(bMenu.R).Contains(me.mousePosition))
+                {
+                    paused = !paused;
+                    audioPanel = false;
+                    weaponMenu = false;
+                    me.Use();
+                }
+            }
             DrawHudBtn(bWeapons, weaponMenu ? "Waffen\nzu" : "Waffen", bc2);
 
             // Waffen-Info: dauerhaft beim Zielen, auf der Seite, in die NICHT gezielt wird; beim Abfeuern weg
@@ -1663,11 +1738,14 @@ namespace Clunks
             else if (paused && audioPanel) DrawAudio();
             else if (paused)
             {
-                BeginPanel(480, 390);
+                BeginPanel(620, IsHost ? 600 : 540);
                 GUILayout.Label("Menü", sBig, GUILayout.Height(S(50)));
                 GUILayout.Label("Das Spiel läuft für alle anderen weiter.", sSmall);
                 if (GUILayout.Button("Weiter", sButton)) paused = false;
-                if (GUILayout.Button("Audio", sButton)) audioPanel = true;
+                GUILayout.Space(S(6));
+                AudioRow("Musik", ref Sfx.MusicOn, ref Sfx.MusicVol, false);
+                AudioRow("Effekte", ref Sfx.SfxOn, ref Sfx.SfxVol, true);
+                GUILayout.Space(S(6));
                 if (GUILayout.Button(Loc.T("Touch-Steuerung: ") + Loc.T(touchUi ? "AN" : "AUS"), sButton))
                 {
                     touchUi = !touchUi;

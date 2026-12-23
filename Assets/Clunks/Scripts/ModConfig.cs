@@ -15,6 +15,7 @@ namespace Clunks
         public int radius;            // Explosionsradius in px (Girder: Länge, Tesla: Reichweite, Hammer: Reichweite)
         public float speed;           // max. Abschuss-Geschwindigkeit (Shotgun: Reichweite, Hammer: Rückstoß)
         public float fuse;            // Zünder/Dauer in s (Granate, Jetpack-Treibstoff, Brenner)
+        public bool crates = true;    // kann in Versorgungskisten auftauchen (auch wenn Start-Munition 0 ist)
     }
 
     [Serializable]
@@ -49,6 +50,21 @@ namespace Clunks
         public float turnRate = 200f;          // Rakete: Lenkgeschwindigkeit (°/s)
         public float fuel = 4f;                // Rakete: wie lange lenkbar (s)
         public bool endsTurn = true;
+        // --- Zusatz-Effekte (optional, auch per Mod-JSON nutzbar) ---
+        public string group = "";              // Gruppe in der Waffenleiste: Schießen, Werfen, Spezial, Bewegen, Bauen & Heilen (leer = Eigene Waffen)
+        public string desc = "";               // Beschreibung (leer = automatisch)
+        public bool crates = true;             // kann in Versorgungskisten auftauchen
+        public int count = 1;                  // so viele Geschosse pro Schuss (gefächert)
+        public float spread = 6f;              // Fächer-Winkel zwischen den Geschossen (°)
+        public int bounces;                    // Granate: explodiert spätestens nach so vielen Aufprallern (0 = nur Zünder)
+        public float splitTime;                // zerplatzt nach x s im Flug in die Splitter (0 = aus)
+        public float knock = 1f;               // Wegschleuder-Faktor der Explosion (negativ = heranziehen)
+        public bool carve = true;              // Explosion zerstört Gelände
+        public bool heal;                      // heilt statt Schaden (damage = Heilung)
+        public float drill;                    // bohrt sich so viele px durchs Gelände, bevor es explodiert
+        public bool teleport;                  // Schütze wird an den Einschlagort gebeamt
+        public bool girder;                    // baut am Einschlagort einen Stahlträger
+        public bool quake;                     // Einschlag lässt Figuren im weiten Umkreis hüpfen
         public string color = "#E04030";       // Farbe für das Zeichen x
         public string[] icon = new string[0];  // 12 Zeilen à 12 Zeichen
 
@@ -151,6 +167,15 @@ namespace Clunks
             clusterDamage = Mathf.Clamp(clusterDamage, 0f, 200f);
             turnRate = Mathf.Clamp(turnRate, 10f, 720f);
             fuel = Mathf.Clamp(fuel, 0.5f, 20f);
+            if (group == null) group = "";
+            if (desc == null) desc = "";
+            if (desc.Length > 160) desc = desc.Substring(0, 160);
+            count = Mathf.Clamp(count, 1, 8);
+            spread = Mathf.Clamp(spread, 0f, 45f);
+            bounces = Mathf.Clamp(bounces, 0, 30);
+            splitTime = Mathf.Clamp(splitTime, 0f, 10f);
+            knock = Mathf.Clamp(knock, -5f, 5f);
+            drill = Mathf.Clamp(drill, 0f, 2000f);
             Color col;
             if (!ColorUtility.TryParseHtmlString(color, out col)) color = "#E04030";
             var rows = new string[12];
@@ -216,6 +241,7 @@ namespace Clunks
         public WeaponMod[] weapons = new WeaponMod[0];
         public GearMod[] gears = new GearMod[0];
         public CustomWeapon[] custom = new CustomWeapon[0];   // eigene Waffen (max. 8)
+        public WeaponMod[] extras = new WeaponMod[0];         // Arsenal-Waffen: Munition, Kisten und Werte (id = Name)
 
         public static readonly string[] Sizes = { "Winzig", "Klein", "Mittel", "Groß", "Riesig" };
 
@@ -228,7 +254,59 @@ namespace Clunks
                 c.gears[i] = new GearMod { id = Defs.Gears[i].Id.ToString(), name = Defs.Gears[i].Name, allowed = true };
             c.custom = new[] { CustomWeapon.GuidedMissile(), CustomWeapon.ClusterGrenade() };
             foreach (var cw in c.custom) cw.Sanitize();
+            c.extras = DefaultExtras();
             return c;
+        }
+
+        static WeaponMod[] DefaultExtras()
+        {
+            var ex = Defs.Extras;
+            var a = new WeaponMod[ex.Length];
+            for (int i = 0; i < ex.Length; i++)
+            {
+                var e = ex[i];
+                a[i] = new WeaponMod
+                {
+                    id = e.name, name = e.name,
+                    ammo = Array.IndexOf(ExtraWeapons.StartOn, e.name) >= 0 ? 1 : 0,
+                    damage = e.damage, radius = e.radius, speed = e.speed, fuse = e.fuse, crates = true
+                };
+            }
+            return a;
+        }
+
+        public static readonly string[] Presets = { "Standard", "Klassisch", "Chaos", "Kistenjagd" };
+
+        /// <summary>Waffen-Preset anwenden: welche Waffen zu Beginn Munition haben. In Kisten bleiben alle.</summary>
+        public void ApplyPreset(string preset)
+        {
+            var dw = DefaultWeapons();
+            var de = DefaultExtras();
+            for (int i = 0; i < weapons.Length && i < dw.Length; i++)
+            {
+                int std = dw[i].ammo;
+                int a = std;
+                switch (preset)
+                {
+                    case "Klassisch": a = i <= (int)WeaponId.Blower ? std : 0; break;
+                    case "Chaos": a = std < 0 ? -1 : Mathf.Max(2, std); break;
+                    case "Kistenjagd":
+                        a = (WeaponId)i == WeaponId.Rivet ? -1 : (WeaponId)i == WeaponId.Jetpack || (WeaponId)i == WeaponId.Girder ? 1 : 0;
+                        break;
+                }
+                weapons[i].ammo = a;
+                weapons[i].crates = true;
+            }
+            for (int i = 0; i < extras.Length && i < de.Length; i++)
+            {
+                int a = de[i].ammo;
+                if (preset == "Klassisch" || preset == "Kistenjagd") a = 0;
+                else if (preset == "Chaos") a = Mathf.Max(1, Defs.Extras[i].ammo);
+                extras[i].ammo = a;
+                extras[i].crates = true;
+            }
+            crateChance = preset == "Kistenjagd" ? 0.9f : preset == "Chaos" ? 0.6f : 0.45f;
+            modName = preset;
         }
 
         static WeaponMod[] DefaultWeapons()
@@ -337,6 +415,25 @@ namespace Clunks
             if (!any) fixedG[0].allowed = true;
             gears = fixedG;
 
+            // Arsenal-Waffen nach Name zuordnen, fehlende mit Standardwerten ergänzen
+            var defE = DefaultExtras();
+            var fixedE = new WeaponMod[defE.Length];
+            for (int i = 0; i < defE.Length; i++)
+            {
+                WeaponMod found = null;
+                if (extras != null) foreach (var e in extras) if (e != null && e.id == defE[i].id) { found = e; break; }
+                var m = found ?? defE[i];
+                m.id = defE[i].id;
+                m.name = defE[i].name;
+                m.ammo = Mathf.Clamp(m.ammo, -1, 99);
+                m.damage = Mathf.Clamp(m.damage, 0f, 500f);
+                m.radius = Mathf.Clamp(m.radius, 0, 200);
+                m.speed = Mathf.Clamp(m.speed, 50f, 3000f);
+                m.fuse = Mathf.Clamp(m.fuse, 0.1f, 30f);
+                fixedE[i] = m;
+            }
+            extras = fixedE;
+
             if (custom == null) custom = new CustomWeapon[0];
             if (custom.Length > 8) Array.Resize(ref custom, 8);
             int nonNull = 0;
@@ -402,7 +499,7 @@ namespace Clunks
     /// </summary>
     public static class ModSections
     {
-        public enum Kind { Rules, Map, Weapon, Gear, Custom }
+        public enum Kind { Rules, Map, Weapon, Gear, Custom, Extra }
 
         public struct Section
         {
@@ -421,6 +518,8 @@ namespace Clunks
             };
             for (int i = 0; i < c.weapons.Length; i++)
                 l.Add(new Section { Kind = Kind.Weapon, Index = i, Label = "Waffe: " + c.weapons[i].name });
+            for (int i = 0; i < c.extras.Length; i++)
+                l.Add(new Section { Kind = Kind.Extra, Index = i, Label = "Arsenal: " + c.extras[i].name });
             for (int i = 0; i < c.custom.Length; i++)
                 l.Add(new Section { Kind = Kind.Custom, Index = i, Label = "Eigene: " + c.custom[i].name });
             if (c.custom.Length < 8)
@@ -442,6 +541,8 @@ namespace Clunks
                 case Kind.Gear: return JsonUtility.ToJson(new GearList { gears = c.gears }, true);
                 case Kind.Weapon:
                     return s.Index >= 0 && s.Index < c.weapons.Length ? JsonUtility.ToJson(c.weapons[s.Index], true) : "";
+                case Kind.Extra:
+                    return s.Index >= 0 && s.Index < c.extras.Length ? JsonUtility.ToJson(c.extras[s.Index], true) : "";
                 case Kind.Custom:
                     if (s.Index < 0) { var b = CustomWeapon.Blank(); b.Sanitize(); return JsonUtility.ToJson(b, true); }
                     return s.Index < c.custom.Length ? JsonUtility.ToJson(c.custom[s.Index], true) : "";
@@ -494,6 +595,15 @@ namespace Clunks
                     c.weapons[s.Index] = w;
                     break;
                 }
+                case Kind.Extra:
+                {
+                    var old = c.extras[s.Index];
+                    var w = JsonUtility.FromJson<WeaponMod>(JsonUtility.ToJson(old));
+                    JsonUtility.FromJsonOverwrite(json, w);
+                    w.id = old.id;
+                    c.extras[s.Index] = w;
+                    break;
+                }
                 case Kind.Custom:
                 {
                     var w = JsonUtility.FromJson<CustomWeapon>(json);
@@ -517,6 +627,7 @@ namespace Clunks
                 case Kind.Map: c.map = d.map; break;
                 case Kind.Gear: c.gears = d.gears; break;
                 case Kind.Weapon: c.weapons[s.Index] = d.weapons[s.Index]; break;
+                case Kind.Extra: if (s.Index < d.extras.Length) c.extras[s.Index] = d.extras[s.Index]; break;
                 case Kind.Custom: break;
             }
             c.Sanitize();

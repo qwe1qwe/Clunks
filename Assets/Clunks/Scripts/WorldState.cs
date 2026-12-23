@@ -84,6 +84,8 @@ namespace Clunks
         public bool Frag;          // Splitter einer eigenen Waffe
         public int Bounces, Jumps; // nur Host: Flummi-Aufpraller, Lauf-Robo-Sprünge
         public sbyte Dir = 1;      // nur Host: Laufrichtung des Lauf-Robos
+        public float DrillLeft, DrillAcc;  // nur Host: Bohr-Strecke (Baukasten „drill“)
+        public bool Remove;        // nur Host: ohne Explosion entfernen (z. B. nach dem Zerplatzen)
     }
 
     /// <summary>
