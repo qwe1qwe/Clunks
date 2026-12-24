@@ -363,15 +363,36 @@ jobs:
       GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
       GPG_PASS: ${{ secrets.GPG_PASSPHRASE }}
     steps:
-      # Nur die Spiel-Dateien laden (nicht den Docker-Build-Bericht)
+      # Nur die Spiel-Dateien laden (nicht den Docker-Build-Bericht).
+      # Jedes Paket einzeln mit festem Zielordner – neuere download-artifact-Versionen
+      # entpacken ein einzelnes Treffer-Paket sonst ohne Unterordner.
       - uses: actions/download-artifact@v7
         with:
-          pattern: build-*
-          path: all
+          name: build-StandaloneOSX
+          path: all/build-StandaloneOSX
       - uses: actions/download-artifact@v7
         with:
-          pattern: release-*
-          path: all
+          name: build-StandaloneLinux64
+          path: all/build-StandaloneLinux64
+      - uses: actions/download-artifact@v7
+        with:
+          name: build-Android
+          path: all/build-Android
+      - uses: actions/download-artifact@v7
+        with:
+          name: build-WebGL
+          path: all/build-WebGL
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-windows
+          path: all/release-windows
+      - uses: actions/download-artifact@v7
+        continue-on-error: true   # fehlt, wenn das macOS-Signieren gescheitert ist
+        with:
+          name: release-macos
+          path: all/release-macos
+      - name: Heruntergeladene Dateien
+        run: ls -R all | head -60
       - name: Dateien sammeln und Prüfsummen
         run: |
           set -e
