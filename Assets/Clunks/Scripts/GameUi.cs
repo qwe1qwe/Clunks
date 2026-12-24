@@ -96,6 +96,7 @@ namespace Clunks
                 case UiState.Connecting: DrawConnecting(); break;
                 case UiState.Lobby: DrawLobby(); break;
                 case UiState.Match: DrawMatch(); break;
+                case UiState.Editor: DrawEditor(); break;
             }
         }
 
@@ -233,6 +234,7 @@ namespace Clunks
             GUILayout.Space(S(12));
             GUILayout.Label("Ein Gerät", sLabel);
             if (GUILayout.Button("Lokal (Hot-Seat)", sButton)) HostGame(true);
+            if (GUILayout.Button("Karten-Editor", sButton)) OpenEditor();
             GUILayout.EndArea();
 
             // Rechte Spalte: Online, IP, Optionen
@@ -508,12 +510,18 @@ namespace Clunks
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("      Ausrüstung: " + g.Desc, sTiny);
                 GUILayout.FlexibleSpace();
+                if (CanRenameIn(t) && GUILayout.Button(renameTeam == t.Id ? "Fertig" : "Name ändern", sButton, GUILayout.Width(S(170)), GUILayout.Height(S(32))))
+                {
+                    byte id = t.Id;
+                    Defer(() => { renameTeam = renameTeam == id ? -1 : id; renameBuf.Clear(); });
+                }
                 if (mine && GUILayout.Button(lookEditTeam == t.Id ? "Werkstatt zu" : "Robo-Werkstatt", sButton, GUILayout.Width(S(200)), GUILayout.Height(S(32))))
                 {
                     byte id = t.Id;
                     Defer(() => lookEditTeam = lookEditTeam == id ? -1 : id);
                 }
                 GUILayout.EndHorizontal();
+                if (renameTeam == t.Id) DrawRename(t);
                 if (mine && lookEditTeam == t.Id) DrawLookEditor(t);
                 GUILayout.Space(S(4));
             }
@@ -532,6 +540,48 @@ namespace Clunks
             float y = miniVisible ? miniRect.y - 22f : VH - 30f;
             GUI.Label(R(12f, y, 200f, 20f), "Ping " + Mathf.RoundToInt(pingShown) + " ms", sTiny);
             GUI.color = old;
+        }
+
+        // ---------------- Namen nachträglich ändern ----------------
+
+        int renameTeam = -1;
+        readonly System.Collections.Generic.Dictionary<int, string> renameBuf = new System.Collections.Generic.Dictionary<int, string>();
+
+        /// <summary>Eigene Namen darf jeder ändern, der Host zusätzlich die Hot-Seat-Spieler auf seinem Gerät.</summary>
+        bool CanRename(TeamState t, int i) => t.MemberIds[i] == net.LocalId;
+        bool CanRenameIn(TeamState t)
+        {
+            for (int i = 0; i < t.MemberIds.Count; i++) if (CanRename(t, i)) return true;
+            return false;
+        }
+
+        void DrawRename(TeamState t)
+        {
+            for (int i = 0; i < t.MemberIds.Count; i++)
+            {
+                if (!CanRename(t, i)) continue;
+                string cur;
+                if (!renameBuf.TryGetValue(i, out cur)) cur = t.MemberNames[i];
+                GUILayout.BeginHorizontal();
+                GUILayout.Space(S(40));
+                GUILayout.Label(t.MemberNames[i], sSmall, GUILayout.Width(S(170)));
+                string nv = GUILayout.TextField(cur ?? "", 16, sField, GUILayout.Width(S(260)));
+                renameBuf[i] = nv;
+                bool changed = !string.IsNullOrWhiteSpace(nv) && MsgIO.Clean(nv) != t.MemberNames[i];
+                GUI.enabled = changed;
+                bool enter = Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Return && changed;
+                if (GUILayout.Button("Übernehmen", sButton, GUILayout.Width(S(170))) || enter)
+                {
+                    byte tid = t.Id, mi = (byte)i;
+                    string nm = MsgIO.Clean(nv);
+                    net.SendToServer(MsgIO.Build(MsgType.RenameMember, w => { w.Write(tid); w.Write(mi); w.Write(nm); }));
+                    // eigener Hauptname: auch fürs nächste Mal merken
+                    if (t.MemberNames[i] == playerName) { playerName = nm; PlayerPrefs.SetString("sb_name", nm); }
+                    renameBuf.Remove(i);
+                }
+                GUI.enabled = true;
+                GUILayout.EndHorizontal();
+            }
         }
 
         // ---------------- Bereit-Status ----------------
@@ -890,6 +940,23 @@ namespace Clunks
                 { int dd = d; EditCfg(x => x.map.style = Defs.MapStyles[(ModConfig.StyleIndex(x.map.style) + dd + Defs.MapStyles.Length) % Defs.MapStyles.Length]); }
             if (Stepper("Kartengröße", c.map.size, out d))
                 { int dd = d; EditCfg(x => x.map.size = ModConfig.Sizes[Mathf.Clamp(ModConfig.SizeIndex(x.map.size) + dd, 0, ModConfig.Sizes.Length - 1)]); }
+            {
+                // Eigene Karte aus dem Karten-Editor (ersetzt Karte, Größe und Kartenobjekte)
+                bool hasCustom = !string.IsNullOrEmpty(c.map.customData);
+                string label = hasCustom ? c.map.customName : Loc.T("keine (Zufallskarte)");
+                if (Stepper("Eigene Karte", label, out d) && IsHost)
+                {
+                    var names = MapStore.Names();
+                    int cur = hasCustom ? names.IndexOf(c.map.customName) : -1;
+                    int nx = cur + d;
+                    if (nx < -1) nx = names.Count - 1;
+                    if (nx >= names.Count) nx = -1;
+                    string nm = nx >= 0 ? names[nx] : "";
+                    string data = nx >= 0 ? MapStore.LoadRaw(nm) : "";
+                    EditCfg(x => { x.map.customName = nm; x.map.customData = data; });
+                }
+                if (hasCustom) GUILayout.Label("Eigene Karte aktiv – Karte und Kartengröße oben werden ignoriert. Karten zeichnest du im Hauptmenü unter „Karten-Editor“.", sTiny);
+            }
             if (Stepper("Leben pro Figur", c.startHp + " HP", out d))
                 { int dd = d; EditCfg(x => x.startHp = StepHp(x.startHp, dd)); }
             if (Stepper("Wind", Mathf.RoundToInt(c.wind * 100) + " %", out d))

@@ -10,7 +10,7 @@ namespace Clunks
     /// </summary>
     public partial class Game : MonoBehaviour
     {
-        enum UiState { Menu, Browse, Connecting, Lobby, Match }
+        enum UiState { Menu, Browse, Connecting, Lobby, Match, Editor }
         UiState ui = UiState.Menu;
 
         Net net;
@@ -241,6 +241,7 @@ namespace Clunks
                 else paused = !paused;
             }
             else if (ui == UiState.Menu && audioPanel) audioPanel = false;
+            else if (ui == UiState.Editor) { if (edShowLoad) edShowLoad = false; else ui = UiState.Menu; }
         }
 
         void LateUpdate()
@@ -687,7 +688,9 @@ namespace Clunks
             if (t == null)
             {
                 t = new ScrapTerrain(Defs.MapW, Defs.MapH);
-                t.Generate(ws.Seed, ws.MapStyle, ws.Cfg.map);
+                var cmap = CustomMap.Decode(ws.Cfg.map.customData);
+                if (cmap != null) t.LoadCustom(cmap);
+                else t.Generate(ws.Seed, ws.MapStyle, ws.Cfg.map);
                 foreach (var c in ws.Carves)
                 {
                     if (c.z > 0) t.CarveEntry(c.x, c.y, c.z);

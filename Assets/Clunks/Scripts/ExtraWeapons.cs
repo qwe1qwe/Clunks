@@ -33,9 +33,9 @@ namespace Clunks
                 new[] { "", "", ".......x", "...x", "ddddd..x...x", "dgggdxxxxxxx", "ddddd..x...x", ".dd.x", ".dd....x", "", "", "" });
             c.damage = 8; c.radius = 5; c.speed = 380; c.count = 5; c.spread = 7; c.ammo = 2; l.Add(c);
 
-            c = W("Plasmawerfer", "Plasma", "Schießen", "Geschoss", "Fliegt schnurgerade, ohne Schwerkraft und Wind.", "#40E0FF",
+            c = W("Plasmawerfer", "Plasma", "Schießen", "Geschoss", "Fliegt schnurgerade, ohne Schwerkraft und Wind – und hinterlässt etwas Feuer.", "#40E0FF",
                 new[] { "", "", "....cccc", "...cxxxxc", "..cxwwxxxc", "..cxwxxxxc", "..cxxxxxxc", "...cxxxxc", "....cccc", "", "", "" });
-            c.damage = 34; c.radius = 22; c.speed = 750; c.gravity = 0f; c.wind = 0f; l.Add(c);
+            c.damage = 34; c.radius = 22; c.speed = 750; c.gravity = 0f; c.wind = 0f; c.fire = 3; l.Add(c);
 
             c = W("Schockwelle", "Schock", "Schießen", "Geschoss", "Zerstört kein Gelände, schleudert aber alles weit weg.", "#B080FF",
                 new[] { "", "..x.....x", ".x..x.x..x", "x..x...x..x", "x.x..p..x.x", "x.x.ppp.x.x", "x.x..p..x.x", "x..x...x..x", ".x..x.x..x", "..x.....x", "", "" });
@@ -47,16 +47,16 @@ namespace Clunks
 
             c = W("Schneidlaser", "Schneid", "Schießen", "Strahl", "Schneidet einen langen Tunnel durchs Gelände und knallt am Ende.", "#FFA020",
                 new[] { "", "", "", "..ddd", ".dgggd", "oxxxxxxxxxxx", ".dgggd.o.o.o", "..ddd", "", "", "", "" });
-            c.damage = 30; c.radius = 16; c.speed = 900; c.drill = 260; l.Add(c);
+            c.damage = 30; c.radius = 16; c.speed = 900; c.drill = 260; c.fire = 2; l.Add(c);
 
             // ---------------- Werfen ----------------
             c = W("Dreifach-Flummi", "3Flummi", "Werfen", "Granate", "Drei kleine Flummis hüpfen los und platzen nach 4 Aufprallern.", "#FF5070",
                 new[] { "", "..xx....xx", ".xwxx..xwxx", ".xxxx..xxxx", "..xx....xx", "", ".....xx", "....xwxx", "....xxxx", ".....xx", "", "" });
             c.damage = 24; c.radius = 20; c.speed = 650; c.fuse = 6; c.bounce = 0.8f; c.bounces = 4; c.count = 3; c.spread = 10; l.Add(c);
 
-            c = W("Napalmkanister", "Napalm", "Werfen", "Granate", "Platzt und verteilt viele brennende Klumpen.", "#FF6010",
+            c = W("Napalmkanister", "Napalm", "Werfen", "Granate", "Platzt und verteilt Feuerschlangen, die über den Boden kriechen und ihn leicht wegbrennen.", "#FF6010",
                 new[] { "", "....dd", "...dxxd", "..dxxxxd", "..dxyyxd", "..dxyyxd", "..dxxxxd", "..dxxxxd", "...dddd", "..o..o..o", ".o.oo.oo.o", "" });
-            c.damage = 15; c.radius = 18; c.speed = 600; c.fuse = 2f; c.bounce = 0.2f; c.clusters = 12; c.clusterDamage = 9; l.Add(c);
+            c.damage = 15; c.radius = 18; c.speed = 600; c.fuse = 2f; c.bounce = 0.2f; c.fire = 16; l.Add(c);
 
             c = W("Streubombe", "Streu", "Werfen", "Geschoss", "Zerplatzt kurz nach dem Abschuss in fünf Bomben.", "#7A8A50",
                 new[] { "", "...xx", "..xxxx", ".xxxxxxkk", "..xxxx", "...xx", "", "..x..x..x", "", ".x..x..x", "", "" });
@@ -66,9 +66,9 @@ namespace Clunks
                 new[] { "", "", "....GGG", "...GxxxG", "..GxxxxxG", "..GxkxkxG", "..GxxxxxG", "...GxxxG", "....GGG", "....G.G", "....G", "" });
             c.damage = 55; c.radius = 34; c.speed = 600; c.fuse = 3f; c.bounce = 0f; l.Add(c);
 
-            c = W("Altölbombe", "Altöl", "Werfen", "Granate", "Großes Fass: knallt und verteilt sechs schwere Ölklumpen.", "#303038",
+            c = W("Altölbombe", "Altöl", "Werfen", "Granate", "Großes Fass: knallt, verteilt drei Ölklumpen und setzt alles in Brand.", "#303038",
                 new[] { "", "...dddd", "..dxxxxd", "..dooood", "..dxxxxd", "..dxxxxd", "..dooood", "..dxxxxd", "...dddd", "", "", "" });
-            c.damage = 40; c.radius = 32; c.speed = 550; c.fuse = 3f; c.clusters = 6; c.clusterDamage = 26; l.Add(c);
+            c.damage = 40; c.radius = 32; c.speed = 550; c.fuse = 3f; c.clusters = 3; c.clusterDamage = 24; c.fire = 8; l.Add(c);
 
             c = W("Quietsche-Ente", "Ente", "Werfen", "Granate", "Hüpft ewig weiter – bis zum 8. Aufprall. Quietsch!", "#FFD820",
                 new[] { "", "....xxx", "...xxkxoo", "...xxxx", ".x.xxxx", ".xxxxxxx", ".xxxxxxx", "..xxxxx", "", "", "", "" });
@@ -78,9 +78,9 @@ namespace Clunks
                 new[] { "...xxxx", "..xxwxxx", "..xwxxxx", "..xxxxxx", "...xxxx", "....xx", ".....w", "....w", "....dd", "...dood", "....dd", "" });
             c.damage = 44; c.radius = 32; c.speed = 260; c.fuse = 5f; c.gravity = -0.12f; c.wind = 2.5f; c.bounce = 0.3f; l.Add(c);
 
-            c = W("Mini-Atombombe", "Atom", "Werfen", "Granate", "Riesige Explosion. Nicht zu nah stehen!", "#FFE040",
+            c = W("Mini-Atombombe", "Atom", "Werfen", "Granate", "Riesige Explosion mit Feuersturm. Nicht zu nah stehen!", "#FFE040",
                 new[] { "", "....kk", "...kxxk", "..kxkkxk", "..kkxxkk", "..kxkkxk", "..kxxxxk", "...kkkk", "...k..k", "..kk..kk", "", "" });
-            c.damage = 80; c.radius = 85; c.speed = 500; c.fuse = 4f; c.bounce = 0.25f; l.Add(c);
+            c.damage = 80; c.radius = 85; c.speed = 500; c.fuse = 4f; c.bounce = 0.25f; c.fire = 10; l.Add(c);
 
             c = W("Konfettibombe", "Konfetti", "Werfen", "Granate", "Macht fast keinen Schaden, aber jede Menge Konfetti. Party!", "#E060E0",
                 new[] { "", ".r..y..b", "...G..p", ".y..r..c", "...xxxx", "..xxxxxx", "..xwxxxx", "..xxxxxx", "...xxxx", "", "", "" });
@@ -107,9 +107,9 @@ namespace Clunks
                 new[] { "", "", ".....x", "....xxx", "...xxxxx", "..xkxkxkx", "...xxxxx", "..xkxkxkx", "...xxxxx", "....xxx", ".....x", "" });
             c.damage = 38; c.radius = 26; c.speed = 520; l.Add(c);
 
-            c = W("Feuerwerk", "Feuerw.", "Spezial", "Rakete", "Lenkbar; zerplatzt nach 1,5 s in zwölf bunte Funken.", "#E04060",
+            c = W("Feuerwerk", "Feuerw.", "Spezial", "Rakete", "Lenkbar; zerplatzt nach 1,5 s in bunte Funken, Glut fällt brennend zu Boden.", "#E04060",
                 new[] { "..y..r..y", "...y.r.y", ".r..yyy..r", "....yxy", ".....x", ".....x", "....xxx", "....xxx", "....xxx", "....nnn", "...n...n", "" });
-            c.damage = 10; c.radius = 14; c.speed = 380; c.gravity = 0.15f; c.turnRate = 200; c.fuel = 1.5f; c.splitTime = 1.5f; c.clusters = 12; c.clusterDamage = 9; l.Add(c);
+            c.damage = 10; c.radius = 14; c.speed = 380; c.gravity = 0.15f; c.turnRate = 200; c.fuel = 1.5f; c.splitTime = 1.5f; c.clusters = 10; c.clusterDamage = 9; c.fire = 4; l.Add(c);
 
             c = W("Raketensalve", "Salve3", "Spezial", "Rakete", "Drei ungelenkte Raketen auf einmal.", "#D8D8E0",
                 new[] { "", "........kk", ".xxxxxxxxk", "", "........kk", ".xxxxxxxxk", "", "........kk", ".xxxxxxxxk", "", "", "" });

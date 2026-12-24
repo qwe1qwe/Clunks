@@ -123,6 +123,8 @@ namespace Clunks
 
         /// <summary>Zu Zugbeginn ist keine Waffe in der Hand – verhindert versehentliches Schießen.</summary>
         public const WeaponId NoWeapon = (WeaponId)249;
+        /// <summary>Kriechende Flamme („Feuerschlange“) – kein Waffen-Slot, nur ein Projektil-Typ.</summary>
+        public const WeaponId Flame = (WeaponId)248;
         public static bool IsWeapon(WeaponId w) => (int)w < WeaponCount;
         static readonly WeaponDef NoneDef = new WeaponDef(NoWeapon, "Keine Waffe", "–",
             "Erst eine Waffe wählen: Rechtsklick, Tasten 1–9 oder Q/E.", -1, false, false, false);
@@ -304,7 +306,7 @@ namespace Clunks
         public static int WeaponCount => CustomBase + Cfg.custom.Length;
         public static int WeaponCountFor(ModConfig c) => CustomBase + c.custom.Length;
         /// <summary>Läuft über den Baukasten (Arsenal oder eigene Waffe).</summary>
-        public static bool IsCustom(int i) => i >= Weapons.Length;
+        public static bool IsCustom(int i) => i >= Weapons.Length && i < WeaponCount;   // Kisten (250/251) und „keine Waffe“ (249) sind keine Baukasten-Waffen
         public static bool IsExtra(int i) => i >= ExtraBase && i < CustomBase;
 
         static CustomWeapon[] effExtras;

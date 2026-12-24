@@ -65,6 +65,7 @@ namespace Clunks
         public bool teleport;                  // Schütze wird an den Einschlagort gebeamt
         public bool girder;                    // baut am Einschlagort einen Stahlträger
         public bool quake;                     // Einschlag lässt Figuren im weiten Umkreis hüpfen
+        public int fire;                       // so viele Flammen kriechen nach dem Einschlag über den Boden und brennen ihn leicht weg
         public string color = "#E04030";       // Farbe für das Zeichen x
         public string[] icon = new string[0];  // 12 Zeilen à 12 Zeichen
 
@@ -176,6 +177,7 @@ namespace Clunks
             splitTime = Mathf.Clamp(splitTime, 0f, 10f);
             knock = Mathf.Clamp(knock, -5f, 5f);
             drill = Mathf.Clamp(drill, 0f, 2000f);
+            fire = Mathf.Clamp(fire, 0, 24);
             Color col;
             if (!ColorUtility.TryParseHtmlString(color, out col)) color = "#E04030";
             var rows = new string[12];
@@ -213,6 +215,8 @@ namespace Clunks
         public float barrels = 1f;        // Explosionsfässer, die schon auf der Karte liegen (0 = keine)
         public int acidStart = 50;        // Säurepegel zu Beginn (px)
         public int acidRise = 30;         // Anstieg pro Runde im Sudden Death (px)
+        public string customName = "";    // eigene Karte aus dem Karten-Editor (leer = Zufallskarte)
+        public string customData = "";    // kodierte Karte („CLM1;…“) – wird mit dem Regelwerk an alle verteilt
     }
 
     /// <summary>
@@ -379,6 +383,10 @@ namespace Clunks
             crateChance = Mathf.Clamp01(crateChance);
             crateHeal = Mathf.Clamp(crateHeal, 1, 200);
             map.acidStart = Mathf.Clamp(map.acidStart, 10, 400);
+            if (map.customName == null) map.customName = "";
+            if (map.customData == null || map.customData.Length > 400000 || (map.customData.Length > 0 && !map.customData.StartsWith("CLM1;")))
+                { map.customData = ""; map.customName = ""; }
+            if (map.customData.Length == 0) map.customName = "";
             map.acidRise = Mathf.Clamp(map.acidRise, 0, 200);
 
             // Waffen nach id sortieren, fehlende mit Standardwerten ergänzen
@@ -450,8 +458,8 @@ namespace Clunks
         public static int SizeIndex(string s) => Array.IndexOf(Sizes, s);
         public static int StyleIndex(string s) => Array.IndexOf(Defs.MapStyles, s);
 
-        public int MapW => new[] { 1100, 1600, 2400, 3200, 4400 }[Mathf.Max(0, SizeIndex(map.size))];
-        public int MapH => new[] { 640, 760, 1000, 1200, 1400 }[Mathf.Max(0, SizeIndex(map.size))];
+        public int MapW { get { int w, h; return CustomMap.PeekSize(map.customData, out w, out h) ? w / CustomMap.Cell * CustomMap.Cell : new[] { 1100, 1600, 2400, 3200, 4400 }[Mathf.Max(0, SizeIndex(map.size))]; } }
+        public int MapH { get { int w, h; return CustomMap.PeekSize(map.customData, out w, out h) ? h / CustomMap.Cell * CustomMap.Cell : new[] { 640, 760, 1000, 1200, 1400 }[Mathf.Max(0, SizeIndex(map.size))]; } }
 
         public string ToJson(bool pretty) => JsonUtility.ToJson(this, pretty);
 
@@ -537,7 +545,13 @@ namespace Clunks
                     var r = new RulesMod();
                     JsonUtility.FromJsonOverwrite(c.ToJson(false), r);
                     return JsonUtility.ToJson(r, true);
-                case Kind.Map: return JsonUtility.ToJson(c.map, true);
+                case Kind.Map:
+                {
+                    // die (lange) Karten-Kodierung nicht im JSON-Editor zeigen
+                    var mc = JsonUtility.FromJson<MapMod>(JsonUtility.ToJson(c.map));
+                    mc.customData = string.IsNullOrEmpty(c.map.customData) ? "" : "(eigene Karte – im Karten-Editor bearbeiten)";
+                    return JsonUtility.ToJson(mc, true);
+                }
                 case Kind.Gear: return JsonUtility.ToJson(new GearList { gears = c.gears }, true);
                 case Kind.Weapon:
                     return s.Index >= 0 && s.Index < c.weapons.Length ? JsonUtility.ToJson(c.weapons[s.Index], true) : "";
@@ -575,7 +589,9 @@ namespace Clunks
                 case Kind.Map:
                 {
                     var m = JsonUtility.FromJson<MapMod>(JsonUtility.ToJson(c.map));
+                    string keep = c.map.customData;
                     JsonUtility.FromJsonOverwrite(json, m);
+                    if (m.customData == null || !m.customData.StartsWith("CLM1;")) m.customData = string.IsNullOrEmpty(m.customName) ? "" : keep;
                     c.map = m;
                     break;
                 }

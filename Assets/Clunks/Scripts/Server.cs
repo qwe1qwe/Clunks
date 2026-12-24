@@ -281,6 +281,24 @@ namespace Clunks
                         case MsgType.RequestStart:
                             if (fromHost && !InMatch && AllReady) StartMatch();
                             break;
+                        case MsgType.RenameMember:
+                        {
+                            byte tid = r.ReadByte();
+                            int mi = r.ReadByte();
+                            string nn = MsgIO.Clean(r.ReadString());
+                            if (InMatch) break;
+                            var rt = LobbyTeams.Find(x => x.Id == tid);
+                            if (rt == null || mi >= rt.MemberIds.Count) break;
+                            ulong mid = rt.MemberIds[mi];
+                            if (mid != sender && !fromHost) break;   // nur eigene Namen (Host: auch seine lokalen Spieler)
+                            string old = rt.MemberNames[mi];
+                            if (old == nn) break;
+                            rt.MemberNames[mi] = nn;
+                            if (rt.Name == old) rt.Name = nn;          // Team hieß wie der Spieler → mit umbenennen
+                            if (mid == sender && Players.ContainsKey(sender) && Players[sender] == old) Players[sender] = nn;
+                            BroadcastLobby();
+                            break;
+                        }
                         case MsgType.SetReady:
                         {
                             bool rd = r.ReadBoolean();
@@ -385,6 +403,8 @@ namespace Clunks
             int style = styleIdx <= 0 ? rng.Next(1, Defs.MapStyles.Length) : styleIdx;
             int themeIdx = Themes.NameIndex(cfg.map.theme);
             int theme = themeIdx <= 0 ? rng.Next(0, Themes.All.Length) : themeIdx - 1;
+            var cmap = CustomMap.Decode(cfg.map.customData);
+            if (cmap != null && cmap.Theme >= 0 && themeIdx <= 0) theme = Mathf.Clamp(cmap.Theme, 0, Themes.All.Length - 1);
             var w = new WorldState { Seed = seed, TurnTime = cfg.turnTime, SuddenDeathTurn = cfg.suddenDeathRound, MapStyle = (byte)style, MapTheme = (byte)theme, Cfg = cfg };
             w.AcidLevel = Defs.AcidStart;
             w.WeaponEnabled = new bool[Defs.WeaponCount];
@@ -411,16 +431,26 @@ namespace Clunks
             }
 
             var terrain = new ScrapTerrain(Defs.MapW, Defs.MapH);
-            terrain.Generate(seed, style, cfg.map);
+            if (cmap != null) terrain.LoadCustom(cmap);
+            else terrain.Generate(seed, style, cfg.map);
 
             var used = new List<Vector2>();
+            // Startpunkte der eigenen Karte (gemischt); reichen sie nicht, wird zufällig gesucht
+            var spawnPts = new List<Vector2>();
+            if (cmap != null)
+            {
+                foreach (var sp in cmap.Spawns) spawnPts.Add(LiftFree(terrain, new Vector2(sp.x, sp.y + R)));
+                for (int k = spawnPts.Count - 1; k > 0; k--) { int j = rng.Next(k + 1); var tmp = spawnPts[k]; spawnPts[k] = spawnPts[j]; spawnPts[j] = tmp; }
+            }
             int nameOffset = rng.Next(Defs.BotNames.Length);
             byte botId = 0;
             for (int round = 0; round < cfg.figuresPerTeam; round++)
             {
                 foreach (var t in w.Teams)
                 {
-                    var pos = FindSpawn(terrain, used);
+                    Vector2 pos;
+                    if (spawnPts.Count > 0) { pos = spawnPts[0]; spawnPts.RemoveAt(0); used.Add(pos); }
+                    else pos = FindSpawn(terrain, used);
                     w.Bots.Add(new BotState
                     {
                         Id = botId,
@@ -443,7 +473,12 @@ namespace Clunks
             stats.Clear();
             foreach (var t in w.Teams) stats[t.Id] = new TeamStats();
             scored = false;
-            SpawnMapBarrels(terrain, used);
+            if (cmap != null)
+            {
+                foreach (var bp in cmap.Barrels) NewLooseProj(WeaponId.Barrel, LiftFree(terrain, new Vector2(bp.x, bp.y + 7)));
+                foreach (var mp in cmap.Mines) NewLooseProj(WeaponId.Mine, LiftFree(terrain, new Vector2(mp.x, mp.y + 3)));
+            }
+            else SpawnMapBarrels(terrain, used);
             roundTurnsLeft = 0;
             roseThisRound = false;
             ResetInput();
@@ -457,6 +492,13 @@ namespace Clunks
         }
 
         readonly List<int> floors = new List<int>();
+
+        /// <summary>Punkt so weit anheben, bis dort kein Gelände mehr ist (für Objekte der eigenen Karte).</summary>
+        static Vector2 LiftFree(ScrapTerrain t, Vector2 p)
+        {
+            for (int k = 0; k < 120 && t.CircleHits(p, 4f); k++) p.y += 2f;
+            return p;
+        }
 
         Vector2 FindSpawn(ScrapTerrain t, List<Vector2> used)
         {
@@ -607,6 +649,7 @@ namespace Clunks
 
         static bool Lingering(ProjState p) =>
             Defs.IsCrate(p.Kind) ||   // Kisten blockieren den Zugwechsel nie (auch nicht, wenn sie noch schweben)
+            p.Kind == Defs.Flame ||   // Flammen brennen einfach weiter, auch in den nächsten Zug hinein
             (p.Kind == WeaponId.Mine || p.Kind == WeaponId.Barrel
              || (Defs.IsCustom((int)p.Kind) && !p.Frag && Defs.Custom((int)p.Kind).behavior == "Mine"))
             && p.Resting && !p.Triggered;
@@ -1122,6 +1165,7 @@ namespace Clunks
                 if (c.girder) BuildGirder(Mathf.RoundToInt(pos.x), Mathf.RoundToInt(pos.y + 4f), 0);
                 if (c.teleport && owner != null && owner.Alive) TeleportTo(owner, pos);
                 if (c.clusters > 0) SpawnFrags(idx, pos, owner ?? World.Bots[0], c.clusters);
+                if (c.fire > 0) SpawnFlames(pos, c.fire, owner);
             }
             finally
             {
@@ -1182,6 +1226,89 @@ namespace Clunks
                 b.Pos.y += 1f;
             }
             Emit(MsgIO.Build(MsgType.EvQuake, null));
+        }
+
+        // ---------------- Feuer ----------------
+
+        /// <summary>Flammen verteilen sich vom Einschlag aus und kriechen dann als „Feuerschlangen“ über den Boden.</summary>
+        void SpawnFlames(Vector2 pos, int n, BotState owner)
+        {
+            int existing = 0;
+            foreach (var o in World.Projs) if (o.Kind == Defs.Flame) existing++;
+            n = Mathf.Min(n, 80 - existing);   // Obergrenze, damit es nicht ausufert
+            for (int k = 0; k < n; k++)
+            {
+                float a = Mathf.Lerp(25f, 155f, n == 1 ? 0.5f : k / (n - 1f)) + (float)(rng.NextDouble() - 0.5) * 20f;
+                float sp = 90f + (float)rng.NextDouble() * 130f;
+                var v = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad)) * sp;
+                var f = NewLooseProj(Defs.Flame, pos + Vector2.up * 3f);
+                f.Vel = v;
+                f.Fuse = 3.5f + (float)rng.NextDouble() * 2.5f;
+                f.Dir = v.x >= 0f ? (sbyte)1 : (sbyte)-1;
+                f.DrillAcc = (float)rng.NextDouble() * 0.4f;
+                if (owner != null) { f.OwnerBot = owner.Id; f.Team = owner.Team; }
+            }
+        }
+
+        /// <summary>Eine Flamme: fällt, kriecht am Boden entlang, brennt das Gelände leicht weg, versengt Figuren und zündet Fässer/Minen.</summary>
+        void StepFlame(ProjState p, float dt)
+        {
+            var w = World;
+            p.Fuse -= dt;
+            if (p.Fuse <= 0f || p.Pos.y < w.AcidLevel || p.Pos.y < -50f) { p.Remove = true; return; }
+
+            bool grounded = p.Vel.y <= 0f && Terrain.SolidAt(p.Pos + new Vector2(0f, -2f));
+            if (!grounded)
+            {
+                p.Resting = false;
+                MoveBounce(p, dt, 0.1f, Defs.Gravity * 0.8f, w.Wind * 20f);
+                if (p.Resting) p.Vel = Vector2.zero;
+            }
+            else
+            {
+                const float crawl = 24f;
+                float nx = p.Pos.x + p.Dir * crawl * dt;
+                int climb = -1;
+                for (int up = 0; up <= 4; up++)
+                    if (!Terrain.SolidAt(new Vector2(nx, p.Pos.y + up))) { climb = up; break; }
+                if (climb >= 0)
+                {
+                    p.Pos = new Vector2(nx, p.Pos.y + climb);
+                    for (int k = 0; k < 6 && !Terrain.SolidAt(p.Pos + new Vector2(0f, -2f)); k++) p.Pos.y -= 1f;
+                    p.Vel = new Vector2(p.Dir * crawl, 0f);
+                }
+                else { p.Dir = (sbyte)-p.Dir; p.Vel = Vector2.zero; }
+            }
+
+            // Gelände ganz leicht wegbrennen
+            p.DrillAcc += dt;
+            if (p.DrillAcc >= 0.45f)
+            {
+                p.DrillAcc = 0f;
+                if (grounded) Explode(p.Pos + new Vector2(0f, -2f), 3, 0f, 5);
+            }
+
+            // Figuren versengen (kleiner Schaden, kleiner Hüpfer)
+            p.DrillLeft -= dt;
+            if (p.DrillLeft <= 0f)
+                foreach (var b in w.Bots)
+                {
+                    if (!b.Alive || b.Sunk) continue;
+                    if ((b.Pos - p.Pos).sqrMagnitude < (R + 3f) * (R + 3f))
+                    {
+                        Damage(b, 3);
+                        b.Vel += new Vector2(p.Dir * 20f, 60f);
+                        b.Grounded = false;
+                        p.DrillLeft = 0.4f;
+                        break;
+                    }
+                }
+            // Fässer und Minen fangen Feuer
+            foreach (var o in w.Projs)
+            {
+                if ((o.Kind != WeaponId.Barrel && o.Kind != WeaponId.Mine) || o.Triggered) continue;
+                if ((o.Pos - p.Pos).sqrMagnitude < 9f * 9f) { o.Triggered = true; o.Armed = true; o.Fuse = 0.35f; }
+            }
         }
 
         /// <summary>Zerplatzen im Flug: Splitter fliegen in Flugrichtung weiter.</summary>
@@ -1897,6 +2024,9 @@ namespace Clunks
                     case Defs.CrateHealth:
                         if (StepCrate(p, dt)) { w.Projs.RemoveAt(i); continue; }
                         break;
+                    case Defs.Flame:
+                        StepFlame(p, dt);
+                        break;
                     default:
                         if (Defs.IsCustom((int)p.Kind)) explode = StepCustom(p, dt);
                         break;
@@ -1953,6 +2083,7 @@ namespace Clunks
                         var em = Defs.Cfg.W(p.Kind);
                         byte style = (p.Kind == WeaponId.Grenade || p.Kind == WeaponId.Barrel || p.Kind == WeaponId.Walker || p.Kind == WeaponId.Vortex) ? (byte)3 : (byte)0;
                         Explode(p.Pos, em.radius, em.damage, style);
+                        if (p.Kind == WeaponId.Barrel) SpawnFlames(p.Pos, 6, w.Bot(p.OwnerBot));   // Öl brennt
                     }
                 }
             }

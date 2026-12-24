@@ -101,6 +101,17 @@ namespace Clunks
         /// Erzeugt eine Karte. style: 1 = Hügel, 2 = Inseln, 3 = Höhle, 4 = Canyon.
         /// Alle Zufallswerte kommen aus dem Seed – jede Partie sieht anders aus, ist aber auf allen Geräten gleich.
         /// </summary>
+        /// <summary>Gelände aus einer selbst gezeichneten Karte übernehmen (4-px-Zellen → Pixel).</summary>
+        public void LoadCustom(CustomMap m)
+        {
+            Version++;
+            for (int y = 0; y < H; y++)
+            {
+                int cy = y / CustomMap.Cell;
+                for (int x = 0; x < W; x++) Mask[y * W + x] = m.Get(x / CustomMap.Cell, cy);
+            }
+        }
+
         public void Generate(int seed, int style = 1, MapMod mm = null)
         {
             if (mm == null) mm = new MapMod();

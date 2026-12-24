@@ -25,6 +25,7 @@ namespace Clunks
         AddLocalMember = 16,  // byte teamId, string name (nur Host: weiterer Spieler am selben Gerät)
         SetLook = 17,         // byte teamId, 5 Byte Aussehen
         SetReady = 18,        // bool bereit
+        RenameMember = 19,    // byte teamId, byte Mitglied-Index, string neuer Name
 
         // Server -> Client
         Lobby = 50,

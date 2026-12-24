@@ -220,6 +220,10 @@ namespace Clunks
                 case WeaponId.Walker:
                     v.Sr = Spr(v.Go.transform, "s", ProcTex.WeaponIcon((int)WeaponId.Walker), new Vector3(0f, 0.15f, 0f), 15, Color.white, Vector3.one * 0.8f);
                     break;
+                case Defs.Flame:
+                    v.Light = Spr(v.Go.transform, "l", ProcTex.SoftCircle, Vector3.zero, 14, new Color(1f, 0.55f, 0.1f, 0.55f), Vector3.one * 0.9f);
+                    v.Sr = Spr(v.Go.transform, "s", ProcTex.SoftCircle, new Vector3(0f, 0.08f, 0f), 15, new Color(1f, 0.85f, 0.3f, 0.95f), Vector3.one * 0.38f);
+                    break;
                 case Defs.CrateWeapon:
                 case Defs.CrateHealth:
                     v.Sr = Spr(v.Go.transform, "s", p.Kind == Defs.CrateHealth ? ProcTex.CrateHealth : ProcTex.CrateWeapon, Vector3.zero, 15, Color.white);
@@ -432,8 +436,15 @@ namespace Clunks
                     case Defs.CrateHealth:
                         pv.Light.enabled = !p.Resting;   // Fallschirm nur im Fall
                         break;
+                    case Defs.Flame:
+                    {
+                        float fl = 0.8f + 0.3f * Mathf.Sin(time * 23f + p.Id * 1.7f) + 0.15f * Mathf.Sin(time * 41f + p.Id);
+                        pv.Sr.transform.localScale = new Vector3(0.34f, 0.42f * fl, 1f);
+                        pv.Light.transform.localScale = Vector3.one * (0.8f + 0.25f * fl);
+                        break;
+                    }
                 }
-                if (Defs.IsCrate(p.Kind)) continue;   // keine Rauchspur, Kamera folgt nicht
+                if (Defs.IsCrate(p.Kind) || p.Kind == Defs.Flame) continue;   // keine Rauchspur, Kamera folgt nicht
 
                 if (flying && p.Kind != WeaponId.Mine && p.Kind != WeaponId.Barrel && p.Kind != WeaponId.Walker)
                 {
