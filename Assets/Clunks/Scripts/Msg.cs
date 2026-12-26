@@ -26,6 +26,10 @@ namespace Clunks
         SetLook = 17,         // byte teamId, 5 Byte Aussehen
         SetReady = 18,        // bool bereit
         RenameMember = 19,    // byte teamId, byte Mitglied-Index, string neuer Name
+        Spectate = 20,        // bool zuschauen (true) / wieder mitspielen (false)
+        SnapAck = 21,         // ushort: zuletzt empfangenes Zustandspaket
+        Control = 22,         // Steuerung eines Mitspielers (ControlMsg, unzuverlässig, immer kompletter Stand)
+        CmdFire = 23,         // ControlMsg, byte Waffe, float Stärke (zuverlässig)
 
         // Server -> Client
         Lobby = 50,
@@ -40,6 +44,7 @@ namespace Clunks
         EvZap = 59,
         EvGust = 60,
         EvMatchResult = 61,   // Punkte-Abrechnung am Ende eines Matches
+        TeamInfo = 65,        // Munition/Mitglieder der Teams (nur bei Änderung)
         EvQuake = 64,         // Schrottbeben: Kamera wackelt
         EvPickup = 62,        // Kiste eingesammelt: Position + Text
         EvCrate = 63,         // neue Kiste fällt (Kamera kurz hin)
@@ -70,6 +75,33 @@ namespace Clunks
         {
             float x = r.ReadSingle();
             float y = r.ReadSingle();
+            return new Vector2(x, y);
+        }
+
+        // Kompakte Zahlen für Zustandspakete: Position 1/8 px, Geschwindigkeit 1/8 px/s
+        public static void WritePos(this BinaryWriter w, Vector2 v)
+        {
+            w.Write((ushort)Mathf.Clamp(Mathf.RoundToInt((v.x + 1100f) * 8f), 0, 65535));
+            w.Write((ushort)Mathf.Clamp(Mathf.RoundToInt((v.y + 1100f) * 8f), 0, 65535));
+        }
+
+        public static Vector2 ReadPos(this BinaryReader r)
+        {
+            float x = r.ReadUInt16() / 8f - 1100f;
+            float y = r.ReadUInt16() / 8f - 1100f;
+            return new Vector2(x, y);
+        }
+
+        public static void WriteVel(this BinaryWriter w, Vector2 v)
+        {
+            w.Write((short)Mathf.Clamp(Mathf.RoundToInt(v.x * 8f), -32767, 32767));
+            w.Write((short)Mathf.Clamp(Mathf.RoundToInt(v.y * 8f), -32767, 32767));
+        }
+
+        public static Vector2 ReadVel(this BinaryReader r)
+        {
+            float x = r.ReadInt16() / 8f;
+            float y = r.ReadInt16() / 8f;
             return new Vector2(x, y);
         }
 

@@ -70,6 +70,8 @@ namespace Clunks
         public int KilledBy = -1;    // Team, in dessen Zug die Figur „erledigt“ wurde (nur Server, für Punkte)
         public sbyte Facing = 1;
         public float Aim = 20f;      // Grad, relativ zur Blickrichtung
+        public float NetChanged = -10f;   // nur Host: wann sich die Figur zuletzt geändert hat
+        public int NetHash;               // nur Host
     }
 
     public class ProjState
@@ -133,6 +135,10 @@ namespace Clunks
         public bool AcidRising;          // Säure steigt gerade (Animation für alle)
         public int AcidTarget;           // Zielpegel beim Steigen
         public int DeathFocus = -1;      // Figur, die gleich explodiert (Kamera zoomt hin)
+        public bool CanFlip;             // aktive Figur: Salto noch möglich (für die Vorhersage beim Mitspieler)
+        public float SinceJump = 2.5f;   // aktive Figur: Sekunden seit dem letzten Sprung
+        public int PredictedBot = -1;    // nur Mitspieler: eigene Figur, deren Position schon vorausberechnet ist
+        public float SnapAge;            // nur Mitspieler: Alter des letzten Zustandspakets (zum Weiterbewegen)
 
         public TeamState Team(byte id)
         {
@@ -218,7 +224,9 @@ namespace Clunks
                 w.Write(c.y);
                 w.Write(c.z);
             }
-            WriteSnapshot(w);
+            WriteTeams(w);
+            int rr = 0;
+            WriteSnapshot(w, 0f, ref rr, int.MaxValue);
         }
 
         public static WorldState ReadStart(BinaryReader r)
@@ -267,39 +275,14 @@ namespace Clunks
                 int z = r.ReadInt32();
                 ws.Carves.Add(new Vector3Int(x, y, z));
             }
+            ws.ReadTeams(r);
             ws.ReadSnapshot(r);
             return ws;
         }
 
-        public void WriteSnapshot(BinaryWriter w)
+        /// <summary>Munition und Mitglieder – ändert sich selten und wird deshalb getrennt vom Zustand geschickt.</summary>
+        public void WriteTeams(BinaryWriter w)
         {
-            w.Write((byte)Phase);
-            w.Write(Timer);
-            w.Write(Countdown);
-            w.Write((short)ActiveBot);
-            w.Write(Wind);
-            w.Write((byte)Weapon);
-            w.Write(Charge);
-            w.Write(Charging);
-            w.Write(HasFired);
-            w.Write((short)TurnNumber);
-            w.Write((short)AcidLevel);
-            w.Write((short)Winner);
-            w.Write(BuildAngle);
-            w.Write(HasTarget);
-            w.WriteV2(Target);
-            w.Write(JetActive);
-            w.Write(JetFuel);
-            w.Write(TorchTime);
-            w.Write(RainDir);
-            w.Write((short)Round);
-            w.Write(AcidRising);
-            w.Write((short)AcidTarget);
-            w.Write((short)DeathFocus);
-            w.Write(Drilling);
-            w.Write(ReelActive);
-            w.WriteV2(ReelAnchor);
-
             foreach (var t in Teams)
             {
                 w.Write(t.Connected);
@@ -307,63 +290,10 @@ namespace Clunks
                 w.Write(t.NextMember);
                 for (int i = 0; i < t.Ammo.Length; i++) w.Write((sbyte)Mathf.Clamp(t.Ammo[i], -1, 99));
             }
-            foreach (var b in Bots)
-            {
-                w.WriteV2(b.Pos);
-                w.WriteV2(b.Vel);
-                w.Write(b.Hp);
-                w.Write(b.Alive);
-                w.Write(b.Grounded);
-                w.Write(b.Sunk);
-                w.Write(b.Facing);
-                w.Write(b.Aim);
-            }
-            w.Write((short)Projs.Count);
-            foreach (var p in Projs)
-            {
-                w.Write(p.Id);
-                w.Write((byte)p.Kind);
-                w.WriteV2(p.Pos);
-                w.WriteV2(p.Vel);
-                w.Write(p.Fuse);
-                byte flags = 0;
-                if (p.Resting) flags |= 1;
-                if (p.Armed) flags |= 2;
-                if (p.Triggered) flags |= 4;
-                if (p.Frag) flags |= 8;
-                w.Write(flags);
-            }
         }
 
-        public void ReadSnapshot(BinaryReader r)
+        public void ReadTeams(BinaryReader r)
         {
-            Phase = (Phase)r.ReadByte();
-            Timer = r.ReadSingle();
-            Countdown = r.ReadSingle();
-            ActiveBot = r.ReadInt16();
-            Wind = r.ReadSingle();
-            Weapon = (WeaponId)r.ReadByte();
-            Charge = r.ReadSingle();
-            Charging = r.ReadBoolean();
-            HasFired = r.ReadBoolean();
-            TurnNumber = r.ReadInt16();
-            AcidLevel = r.ReadInt16();
-            Winner = r.ReadInt16();
-            BuildAngle = r.ReadByte();
-            HasTarget = r.ReadBoolean();
-            Target = r.ReadV2();
-            JetActive = r.ReadBoolean();
-            JetFuel = r.ReadSingle();
-            TorchTime = r.ReadSingle();
-            RainDir = r.ReadSByte();
-            Round = r.ReadInt16();
-            AcidRising = r.ReadBoolean();
-            AcidTarget = r.ReadInt16();
-            DeathFocus = r.ReadInt16();
-            Drilling = r.ReadBoolean();
-            ReelActive = r.ReadBoolean();
-            ReelAnchor = r.ReadV2();
-
             foreach (var t in Teams)
             {
                 t.Connected = r.ReadBoolean();
@@ -371,32 +301,188 @@ namespace Clunks
                 t.NextMember = r.ReadByte();
                 for (int i = 0; i < t.Ammo.Length; i++) t.Ammo[i] = r.ReadSByte();
             }
-            foreach (var b in Bots)
+        }
+
+        static int HashOf(BotState b)
+        {
+            unchecked
             {
-                b.Pos = r.ReadV2();
-                b.Vel = r.ReadV2();
-                b.Hp = r.ReadSingle();
-                b.Alive = r.ReadBoolean();
-                b.Grounded = r.ReadBoolean();
-                b.Sunk = r.ReadBoolean();
-                b.Facing = r.ReadSByte();
-                b.Aim = r.ReadSingle();
+                int h = Mathf.RoundToInt(b.Pos.x * 8f);
+                h = h * 31 + Mathf.RoundToInt(b.Pos.y * 8f);
+                h = h * 31 + Mathf.RoundToInt(b.Hp * 20f);
+                h = h * 31 + Mathf.RoundToInt(b.Aim * 100f);
+                return h * 31 + ((b.Alive ? 1 : 0) | (b.Grounded ? 2 : 0) | (b.Sunk ? 4 : 0) | (b.Facing > 0 ? 8 : 0));
+            }
+        }
+
+        /// <summary>
+        /// Zustandspaket. budget begrenzt die Größe: ruhende Figuren kommen reihum (rr), bewegte in jedem Paket.
+        /// So passt alles in ein einzelnes Netzwerkpaket und staut sich bei schlechtem WLAN nicht.
+        /// </summary>
+        public void WriteSnapshot(BinaryWriter w, float now, ref int rr, int budget)
+        {
+            long start = w.BaseStream.Position;
+            var at = ActiveTeam;
+            w.Write((byte)Phase);
+            int f = (Charging ? 1 : 0) | (HasFired ? 2 : 0) | (HasTarget ? 4 : 0) | (JetActive ? 8 : 0)
+                  | (AcidRising ? 16 : 0) | (Drilling ? 32 : 0) | (ReelActive ? 64 : 0) | (CanFlip ? 128 : 0);
+            w.Write((byte)f);
+            w.Write(Timer);
+            w.Write((byte)Mathf.Clamp(Mathf.CeilToInt(Countdown * 50f), 0, 255));
+            w.Write((short)ActiveBot);
+            w.Write(at != null ? at.CurMember : (byte)0);
+            w.Write(Wind);
+            w.Write((byte)Weapon);
+            w.Write((byte)Mathf.RoundToInt(Mathf.Clamp01(Charge) * 255f));
+            w.Write((short)TurnNumber);
+            w.Write((short)AcidLevel);
+            w.Write((short)Winner);
+            w.Write(BuildAngle);
+            w.Write(TorchTime);
+            w.Write(RainDir);
+            w.Write((short)Round);
+            w.Write((short)AcidTarget);
+            w.Write((short)DeathFocus);
+            w.Write((byte)Mathf.Clamp(Mathf.RoundToInt(SinceJump * 100f), 0, 255));
+            if (HasTarget) w.WriteV2(Target);
+            if (JetActive) w.Write(JetFuel);
+            if (ReelActive) w.WriteV2(ReelAnchor);
+
+            // ---- Figuren ----
+            bool full = budget == int.MaxValue;
+            long countPos = w.BaseStream.Position;
+            w.Write((byte)0);
+            int written = 0, n = Bots.Count;
+            if (!full)
+                foreach (var b in Bots)
+                {
+                    int h = HashOf(b);
+                    if (h != b.NetHash) { b.NetHash = h; b.NetChanged = now; }
+                }
+            var active = Active;
+            if (active != null) { WriteBot(w, active); written++; }
+            int botLimit = full ? int.MaxValue : budget * 6 / 10;
+            int next = n > 0 ? (rr + 2) % n : 0;
+            for (int k = 0; k < n; k++)
+            {
+                int i = ((full ? 0 : rr) + k) % n;
+                var b = Bots[i];
+                if (b == active) continue;
+                if (!full && k >= 2 && now - b.NetChanged > 1f && b.Id != DeathFocus) continue;
+                if (!full && w.BaseStream.Position - start > botLimit) { next = i; break; }
+                WriteBot(w, b);
+                written++;
+            }
+            rr = next;
+            long endPos = w.BaseStream.Position;
+            w.BaseStream.Position = countPos;
+            w.Write((byte)written);
+            w.BaseStream.Position = endPos;
+
+            // ---- Geschosse (Flammen zuletzt, sie sind am ehesten entbehrlich) ----
+            countPos = w.BaseStream.Position;
+            w.Write((short)0);
+            written = 0;
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var p in Projs)
+                {
+                    bool flame = p.Kind == Defs.Flame;
+                    if (flame != (pass == 1)) continue;
+                    if (!full && w.BaseStream.Position - start > budget - 14) break;
+                    bool vel = !flame && !p.Resting && p.Vel.sqrMagnitude > 0.01f;
+                    w.Write((ushort)p.Id);
+                    w.Write((byte)p.Kind);
+                    int pf = (p.Resting ? 1 : 0) | (p.Armed ? 2 : 0) | (p.Triggered ? 4 : 0) | (p.Frag ? 8 : 0) | (vel ? 16 : 0);
+                    w.Write((byte)pf);
+                    w.WritePos(p.Pos);
+                    if (vel) w.WriteVel(p.Vel);
+                    if (!flame) w.Write((byte)Mathf.Clamp(Mathf.RoundToInt(p.Fuse * 10f), 0, 255));
+                    written++;
+                }
+            endPos = w.BaseStream.Position;
+            w.BaseStream.Position = countPos;
+            w.Write((short)written);
+            w.BaseStream.Position = endPos;
+        }
+
+        static void WriteBot(BinaryWriter w, BotState b)
+        {
+            bool vel = b.Vel.sqrMagnitude > 0.01f;
+            w.Write(b.Id);
+            int f = (b.Alive ? 1 : 0) | (b.Grounded ? 2 : 0) | (b.Sunk ? 4 : 0) | (b.Facing > 0 ? 8 : 0) | (vel ? 16 : 0) | (b.ChuteOpen ? 32 : 0);
+            w.Write((byte)f);
+            w.WritePos(b.Pos);
+            if (vel) w.WriteVel(b.Vel);
+            w.Write((ushort)Mathf.Clamp(Mathf.CeilToInt(b.Hp * 20f), 0, 65535));
+            w.Write((short)Mathf.RoundToInt(b.Aim * 100f));
+        }
+
+        public void ReadSnapshot(BinaryReader r)
+        {
+            Phase = (Phase)r.ReadByte();
+            int f = r.ReadByte();
+            Charging = (f & 1) != 0;
+            HasFired = (f & 2) != 0;
+            HasTarget = (f & 4) != 0;
+            JetActive = (f & 8) != 0;
+            AcidRising = (f & 16) != 0;
+            Drilling = (f & 32) != 0;
+            ReelActive = (f & 64) != 0;
+            CanFlip = (f & 128) != 0;
+            Timer = r.ReadSingle();
+            Countdown = r.ReadByte() / 50f;
+            ActiveBot = r.ReadInt16();
+            byte cur = r.ReadByte();
+            var at = ActiveTeam;
+            if (at != null) at.CurMember = cur;
+            Wind = r.ReadSingle();
+            Weapon = (WeaponId)r.ReadByte();
+            Charge = r.ReadByte() / 255f;
+            TurnNumber = r.ReadInt16();
+            AcidLevel = r.ReadInt16();
+            Winner = r.ReadInt16();
+            BuildAngle = r.ReadByte();
+            TorchTime = r.ReadSingle();
+            RainDir = r.ReadSByte();
+            Round = r.ReadInt16();
+            AcidTarget = r.ReadInt16();
+            DeathFocus = r.ReadInt16();
+            SinceJump = r.ReadByte() / 100f;
+            if (HasTarget) Target = r.ReadV2();
+            JetFuel = JetActive ? r.ReadSingle() : 0f;
+            if (ReelActive) ReelAnchor = r.ReadV2();
+
+            int bc = r.ReadByte();
+            for (int i = 0; i < bc; i++)
+            {
+                var b = Bot(r.ReadByte());
+                if (b == null) throw new InvalidDataException("Figur unbekannt");
+                int bf = r.ReadByte();
+                b.Alive = (bf & 1) != 0;
+                b.Grounded = (bf & 2) != 0;
+                b.Sunk = (bf & 4) != 0;
+                b.Facing = (bf & 8) != 0 ? (sbyte)1 : (sbyte)-1;
+                b.ChuteOpen = (bf & 32) != 0;
+                b.Pos = r.ReadPos();
+                b.Vel = (bf & 16) != 0 ? r.ReadVel() : Vector2.zero;
+                b.Hp = r.ReadUInt16() / 20f;
+                b.Aim = r.ReadInt16() / 100f;
             }
             int pc = r.ReadInt16();
             Projs.Clear();
             for (int i = 0; i < pc; i++)
             {
                 var p = new ProjState();
-                p.Id = r.ReadInt32();
+                p.Id = r.ReadUInt16();
                 p.Kind = (WeaponId)r.ReadByte();
-                p.Pos = r.ReadV2();
-                p.Vel = r.ReadV2();
-                p.Fuse = r.ReadSingle();
-                byte flags = r.ReadByte();
-                p.Resting = (flags & 1) != 0;
-                p.Armed = (flags & 2) != 0;
-                p.Triggered = (flags & 4) != 0;
-                p.Frag = (flags & 8) != 0;
+                int pf = r.ReadByte();
+                p.Resting = (pf & 1) != 0;
+                p.Armed = (pf & 2) != 0;
+                p.Triggered = (pf & 4) != 0;
+                p.Frag = (pf & 8) != 0;
+                p.Pos = r.ReadPos();
+                p.Vel = (pf & 16) != 0 ? r.ReadVel() : Vector2.zero;
+                p.Fuse = p.Kind == Defs.Flame ? 0f : r.ReadByte() / 10f;
                 Projs.Add(p);
             }
         }

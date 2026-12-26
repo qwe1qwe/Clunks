@@ -52,8 +52,15 @@ namespace Clunks
         public void SnapTo(Vector2 p) { Pos = p; follow = p; hasFollow = true; manualUntil = 0f; }
         public void Pan(Vector2 d) { Pos += d; manualUntil = Time.time + 3f; }
         public void ReleaseManual() { manualUntil = 0f; }
-        public void Zoom(float factor) { userZoomAt = Time.time; TargetSize = Mathf.Clamp(TargetSize * factor, 6f, MaxSize); }
-        public void ZoomTo(float size) { userZoomAt = Time.time; TargetSize = Mathf.Clamp(size, 6f, MaxSize); if (AutoMin <= 0f) Size = TargetSize; }
+        /// <summary>Zoom durch den Spieler. Er gilt sofort, auch wenn die Kamera gerade automatisch gezoomt hat.</summary>
+        public void Zoom(float factor)
+        {
+            // vom sichtbaren Ausschnitt aus zoomen, nicht von einem verdeckten Zielwert
+            if (Time.time - userZoomAt > 0.4f) TargetSize = Size;
+            userZoomAt = Time.time;
+            TargetSize = Mathf.Clamp(TargetSize * factor, 6f, MaxSize);
+        }
+        public void ZoomTo(float size) { userZoomAt = Time.time; TargetSize = Mathf.Clamp(size, 6f, MaxSize); Size = TargetSize; }
         public void Shake(float a) { shake = Mathf.Max(shake, a); }
 
         public Vector2 ScreenToWorld(Vector2 s) => Cam.ScreenToWorldPoint(new Vector3(s.x, s.y, 10f));
@@ -62,8 +69,10 @@ namespace Clunks
         {
             if (hasFollow && Time.time > manualUntil)
                 Pos = Vector2.Lerp(Pos, follow, 1f - Mathf.Exp(-dt * 4f));
-            float goal = OverrideSize > 0f ? OverrideSize : Mathf.Max(TargetSize, AutoMin);
-            Size = Mathf.Lerp(Size, goal, 1f - Mathf.Exp(-dt * (Time.time - userZoomAt < 0.6f ? 8f : 2.2f)));
+            // Hat der Spieler gerade selbst gezoomt, geht das 3 s lang vor
+            bool user = Time.time - userZoomAt < 3f;
+            float goal = user ? TargetSize : OverrideSize > 0f ? OverrideSize : Mathf.Max(TargetSize, AutoMin);
+            Size = Mathf.Lerp(Size, goal, 1f - Mathf.Exp(-dt * (user ? 12f : 2.2f)));
             Cam.orthographicSize = Size;
 
             float maxX = Defs.MapW / Defs.PPU, maxY = Defs.MapH / Defs.PPU;

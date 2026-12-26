@@ -8,7 +8,8 @@ namespace Clunks
     /// </summary>
     public partial class Game
     {
-        GUIStyle sTinyCenter;
+        GUIStyle sTinyCenter, sBtnSmall, sFieldBtn;
+        Font uiFont;
         GUIStyle sTitle, sSub, sLabel, sSmall, sTiny, sButton, sField, sPanel, sBig, sCenter, sHudText, sSmallCenter;
         float styleScale = -1f;
         Texture2D texPanel, texWhite, texBtn, texBtnHi;
@@ -38,6 +39,9 @@ namespace Clunks
                 texBtn = Tex(new Color(0.24f, 0.17f, 0.2f, 0.95f));
                 texBtnHi = Tex(new Color(0.85f, 0.45f, 0.15f, 0.97f));
             }
+            // Eigene Schrift: die eingebaute kennt im Browser keine Zeichen wie – „ “ … ∞
+            if (uiFont == null) uiFont = Resources.Load<Font>("ClunksFont");
+            if (uiFont != null) GUI.skin.font = uiFont;
             var light = new Color(0.94f, 0.9f, 0.86f);
 
             sLabel = new GUIStyle(GUI.skin.label) { fontSize = Fs(20), wordWrap = true, richText = false };
@@ -68,7 +72,12 @@ namespace Clunks
             sButton.hover.textColor = Color.white;
             sButton.active.textColor = Color.white;
 
+            // Für Zeilen mit eigener Höhe: ohne feste Knopfhöhe, sonst ragen Knöpfe in die nächste Zeile
+            sBtnSmall = new GUIStyle(sButton) { fontSize = Fs(16), fixedHeight = 0f, padding = new RectOffset(4, 4, 0, 0) };
+            sBtnSmall.margin = new RectOffset(Mathf.RoundToInt(S(4)), 0, Mathf.RoundToInt(S(3)), Mathf.RoundToInt(S(3)));
+
             sField = new GUIStyle(GUI.skin.textField) { fontSize = Fs(20), fixedHeight = S(40) };
+            sFieldBtn = new GUIStyle(sField) { alignment = TextAnchor.MiddleLeft };
             sPanel = new GUIStyle(GUI.skin.box);
             sPanel.normal.background = texPanel;
         }
@@ -88,6 +97,7 @@ namespace Clunks
                 d();
             }
             EnsureStyles();
+            if (DrawRotateHint()) return;
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape) HandleEscape();
             switch (ui)
             {
@@ -111,18 +121,21 @@ namespace Clunks
             GUILayout.Label("Du wurdest zu einer Online-Partie eingeladen. Wie willst du heißen?", sSmall);
             GUILayout.Space(S(8));
             GUILayout.Label("Dein Name", sSmall);
-            playerName = GUILayout.TextField(playerName ?? "", 16, sField);
+            playerName = Field("name", "Dein Name", playerName, 16);
             GUILayout.FlexibleSpace();
             Status();
             GUILayout.BeginHorizontal();
             bool enter = Event.current.type == EventType.KeyDown && (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter);
-            if (GUILayout.Button("Beitreten", sButton) || enter)
+            bool join = GUILayout.Button("Beitreten", sButton);
+            bool look = GUILayout.Button("Zuschauen", sButton);
+            if (join || look || enter)
             {
                 if (string.IsNullOrWhiteSpace(playerName)) status = "Bitte einen Namen eingeben.";
                 else
                 {
                     string code = inviteCode;
-                    Defer(() => { inviteCode = null; JoinOnline(code); });
+                    bool watch = !join && !enter;
+                    Defer(() => { inviteCode = null; watchOnly = watch; JoinOnline(code); });
                 }
             }
             if (GUILayout.Button("Abbrechen", sButton)) Defer(() => { inviteCode = null; status = ""; });
@@ -216,7 +229,7 @@ namespace Clunks
             // Linke Spalte: Name, LAN, Hot-Seat
             GUILayout.BeginArea(R(x + 24, y + 130, w / 2 - 36, h - 150));
             GUILayout.Label("Dein Name", sSmall);
-            playerName = GUILayout.TextField(playerName ?? "", 16, sField);
+            playerName = Field("name", "Dein Name", playerName, 16);
             GUILayout.Space(S(12));
 #if !UNITY_WEBGL || UNITY_EDITOR
             GUILayout.Label("LAN-Party", sLabel);
@@ -242,15 +255,16 @@ namespace Clunks
             GUILayout.Label("Online (per Code, ohne eigenen Server)", sLabel);
             if (GUILayout.Button("Online-Spiel hosten", sButton)) HostOnline();
             GUILayout.BeginHorizontal();
-            joinCode = GUILayout.TextField(joinCode ?? "", 12, sField);
-            if (GUILayout.Button("Beitreten", sButton, GUILayout.Width(S(140)))) JoinOnline(joinCode);
+            joinCode = Field("code", "Code des Hosts", joinCode, 12);
+            if (GUILayout.Button("Beitreten", sButton, GUILayout.Width(S(140)))) { watchOnly = false; JoinOnline(joinCode); }
+            if (GUILayout.Button("Zuschauen", sButton, GUILayout.Width(S(130)))) { watchOnly = true; JoinOnline(joinCode); }
             GUILayout.EndHorizontal();
 #if !UNITY_WEBGL || UNITY_EDITOR
             GUILayout.Space(S(12));
             GUILayout.Label("Direkt per IP", sLabel);
             GUILayout.BeginHorizontal();
-            joinIp = GUILayout.TextField(joinIp ?? "", 40, sField);
-            if (GUILayout.Button("Verbinden", sButton, GUILayout.Width(S(140)))) Join(joinIp, Defs.GamePort);
+            joinIp = Field("ip", "IP-Adresse des Hosts", joinIp, 40);
+            if (GUILayout.Button("Verbinden", sButton, GUILayout.Width(S(140)))) { watchOnly = false; Join(joinIp, Defs.GamePort); }
             GUILayout.EndHorizontal();
 #endif
             GUILayout.Space(S(12));
@@ -275,14 +289,20 @@ namespace Clunks
             BeginPanel(640, 560);
             GUILayout.Label("LAN-Spiele", sBig, GUILayout.Height(S(48)));
             browseScroll = GUILayout.BeginScrollView(browseScroll, GUILayout.Height(S(300)));
+            HandleWheel(ref browseScroll, S(300));
             if (disc.Hosts.Count == 0)
                 GUILayout.Label("Suche im Netzwerk …", sCenter);
             for (int i = 0; i < disc.Hosts.Count; i++)
             {
                 var h = disc.Hosts[i];
                 string label = h.Name + "  •  " + h.Players + " Spieler" + (h.InMatch ? "  •  läuft" : "") + "   (" + h.Address + ")";
-                if (GUILayout.Button(label, sButton))
+                GUILayout.BeginHorizontal();
+                bool join = GUILayout.Button(label, sButton);
+                bool watch = GUILayout.Button("Zuschauen", sButton, GUILayout.Width(S(130)));
+                GUILayout.EndHorizontal();
+                if (join || watch)
                 {
+                    watchOnly = watch;
                     Join(h.Address, h.Port);
                     break;
                 }
@@ -404,7 +424,7 @@ namespace Clunks
                     GUILayout.Label(hasName ? "Weiterer Spieler an diesem Gerät: „Neues Team“ oder bei einem Team „+ Spieler“ (wechseln sich dann ab)."
                                             : "Weiterer Spieler an diesem Gerät – erst links seinen Namen eintippen:", sTiny);
                     GUILayout.BeginHorizontal();
-                    localName2 = GUILayout.TextField(localName2 ?? "", 16, sField, GUILayout.Width(S(240)));
+                    localName2 = Field("local2", "Name des Spielers", localName2, 16, GUILayout.Width(S(240)));
                     GUI.enabled = hasName;
                     if (GUILayout.Button("Neues Team", sButton))
                     {
@@ -427,6 +447,8 @@ namespace Clunks
                     net.SendToServer(MsgIO.Build(MsgType.RequestStart, null));
                 GUI.enabled = true;
             }
+            else if (Spectating)
+                GUILayout.Label("Du schaust zu. Mitspielen kannst du im Tab „Teams“.", sCenter);
             else
             {
                 bool me = IsReady(net.LocalId);
@@ -484,7 +506,7 @@ namespace Clunks
                 {
                     bool canAdd = !string.IsNullOrWhiteSpace(localName2);
                     GUI.enabled = canAdd;
-                    if (GUILayout.Button("+ Spieler", sButton, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
+                    if (GUILayout.Button("+ Spieler", sBtnSmall, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
                     {
                         byte id = t.Id;
                         string nm = MsgIO.Clean(localName2);
@@ -495,7 +517,7 @@ namespace Clunks
                 }
                 else if (!mine)
                 {
-                    if (GUILayout.Button("Beitreten", sButton, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
+                    if (GUILayout.Button("Beitreten", sBtnSmall, GUILayout.Width(S(150)), GUILayout.Height(S(32))))
                     {
                         byte id = t.Id;
                         net.SendToServer(MsgIO.Build(MsgType.JoinTeam, w => w.Write(id)));
@@ -503,19 +525,19 @@ namespace Clunks
                 }
                 else if (t.MemberIds.Count > 1)
                 {
-                    if (GUILayout.Button("Eigenes Team", sButton, GUILayout.Width(S(180)), GUILayout.Height(S(32))))
+                    if (GUILayout.Button("Eigenes Team", sBtnSmall, GUILayout.Width(S(180)), GUILayout.Height(S(32))))
                         net.SendToServer(MsgIO.Build(MsgType.JoinTeam, w => w.Write((byte)255)));
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("      Ausrüstung: " + g.Desc, sTiny);
                 GUILayout.FlexibleSpace();
-                if (CanRenameIn(t) && GUILayout.Button(renameTeam == t.Id ? "Fertig" : "Name ändern", sButton, GUILayout.Width(S(170)), GUILayout.Height(S(32))))
+                if (CanRenameIn(t) && GUILayout.Button(renameTeam == t.Id ? "Fertig" : "Name ändern", sBtnSmall, GUILayout.Width(S(170)), GUILayout.Height(S(32))))
                 {
                     byte id = t.Id;
                     Defer(() => { renameTeam = renameTeam == id ? -1 : id; renameBuf.Clear(); });
                 }
-                if (mine && GUILayout.Button(lookEditTeam == t.Id ? "Werkstatt zu" : "Robo-Werkstatt", sButton, GUILayout.Width(S(200)), GUILayout.Height(S(32))))
+                if (mine && GUILayout.Button(lookEditTeam == t.Id ? "Werkstatt zu" : "Robo-Werkstatt", sBtnSmall, GUILayout.Width(S(200)), GUILayout.Height(S(32))))
                 {
                     byte id = t.Id;
                     Defer(() => lookEditTeam = lookEditTeam == id ? -1 : id);
@@ -523,8 +545,28 @@ namespace Clunks
                 GUILayout.EndHorizontal();
                 if (renameTeam == t.Id) DrawRename(t);
                 if (mine && lookEditTeam == t.Id) DrawLookEditor(t);
-                GUILayout.Space(S(4));
+                GUILayout.Space(S(10));
             }
+            DrawSpectators();
+        }
+
+        // ---------------- Zuschauer ----------------
+
+        void DrawSpectators()
+        {
+            if (net.Offline) return;   // Hot-Seat: alle sitzen am selben Gerät
+            string names = SpectatorNames;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(Loc.T("Zuschauer: ") + (names.Length > 0 ? names : Loc.T("keine")), sSmall);
+            GUILayout.FlexibleSpace();
+            bool sp = Spectating;
+            if (GUILayout.Button(sp ? "Mitspielen" : "Nur zuschauen", sBtnSmall, GUILayout.Width(S(180)), GUILayout.Height(S(34))))
+            {
+                bool v = !sp;
+                watchOnly = v;
+                net.SendToServer(MsgIO.Build(MsgType.Spectate, w => w.Write(v)));
+            }
+            GUILayout.EndHorizontal();
         }
 
         // ---------------- Ping (nur Mitspieler) ----------------
@@ -565,7 +607,7 @@ namespace Clunks
                 GUILayout.BeginHorizontal();
                 GUILayout.Space(S(40));
                 GUILayout.Label(t.MemberNames[i], sSmall, GUILayout.Width(S(170)));
-                string nv = GUILayout.TextField(cur ?? "", 16, sField, GUILayout.Width(S(260)));
+                string nv = Field("ren" + i, "Neuer Name", cur, 16, GUILayout.Width(S(260)));
                 renameBuf[i] = nv;
                 bool changed = !string.IsNullOrWhiteSpace(nv) && MsgIO.Clean(nv) != t.MemberNames[i];
                 GUI.enabled = changed;
@@ -751,9 +793,9 @@ namespace Clunks
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(Defs.LookParts[part], sSmall, GUILayout.Width(S(120)));
                 int dir = 0;
-                if (GUILayout.Button("<", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = -1;
+                if (GUILayout.Button("<", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = -1;
                 GUILayout.Label(Defs.LookName(part, t.Look[part]), sCenter, GUILayout.Width(S(190)));
-                if (GUILayout.Button(">", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = 1;
+                if (GUILayout.Button(">", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(28)))) dir = 1;
                 GUILayout.EndHorizontal();
                 if (dir != 0)
                 {
@@ -763,7 +805,7 @@ namespace Clunks
                     ApplyLook(t, look);
                 }
             }
-            if (GUILayout.Button("Zufällig", sButton, GUILayout.Height(S(32))))
+            if (GUILayout.Button("Zufällig", sBtnSmall, GUILayout.Height(S(32))))
             {
                 var look = new byte[5];
                 for (int part = 0; part < 5; part++) look[part] = (byte)Random.Range(0, Defs.LookCount(part));
@@ -1134,6 +1176,7 @@ namespace Clunks
                 scroll.y = Mathf.Max(0f, scroll.y + e.delta.y * S(20));
                 e.Use();
             }
+            DragScroll(ref scroll, viewH, viewW);
         }
 
         void SendGear(TeamState t, int gear)
@@ -1332,9 +1375,9 @@ namespace Clunks
             if (Event.current.type == EventType.Layout) { edBehavior = e.behavior; edClusters = e.clusters > 0; }
             GUILayout.BeginHorizontal();
             GUILayout.Label("Name", sLabel, GUILayout.Width(S(90)));
-            e.name = GUILayout.TextField(e.name ?? "", 24, sField, GUILayout.Width(S(260)));
+            e.name = Field("wname", "Name der Waffe", e.name, 24, GUILayout.Width(S(260)));
             GUILayout.Label("Kurz", sLabel, GUILayout.Width(S(60)));
-            e.shortName = GUILayout.TextField(e.shortName ?? "", 8, sField, GUILayout.Width(S(130)));
+            e.shortName = Field("wshort", "Kurzname", e.shortName, 8, GUILayout.Width(S(130)));
             GUILayout.EndHorizontal();
 
             if (Stepper("Verhalten", e.behavior, out d))
@@ -1713,6 +1756,7 @@ namespace Clunks
             bool buildMode = w.Weapon == WeaponId.Girder;
             bool craneMode = w.Weapon == WeaponId.ScrapRain && w.Phase == Phase.Turn && !w.HasFired;
             bool tpMode = w.Weapon == WeaponId.Teleport && w.Phase == Phase.Turn && !w.HasFired;
+            DrawStick(w);
             DrawHudBtn(bUp, buildMode ? "Drehen\n+" : (craneMode || tpMode) ? "Ziel\nhoch" : "Zielen\nhoch", bc2);
             DrawHudBtn(bDown, buildMode ? "Drehen\n-" : (craneMode || tpMode) ? "Ziel\nrunter" : "Zielen\nrunter", bc2);
             DrawHudBtn(bJump, w.JetActive ? "Jetpack\naus" : w.ReelActive ? "Seil\nloslassen" : craneMode ? "Richtung\nwechseln" : tpMode ? "–" : "Springen\n(2x Salto)", bc2);
@@ -1737,20 +1781,21 @@ namespace Clunks
             if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null && !Defs.IsWeapon(w.Weapon) && !w.JetActive && w.Countdown <= 0f)
             {
                 // noch keine Waffe in der Hand: kleiner Hinweis statt Info-Tafel
-                Rect hr = new Rect(VW / 2f - 230f, touchUi ? 74f : 120f, 460f, 34f);
+                Rect hr = new Rect(VW / 2f - 230f, 154f, 460f, 34f);
                 GUI.Box(R(hr), GUIContent.none, sPanel);
                 ShadowLabel(R(hr), touchUi ? "Keine Waffe in der Hand – „Waffen“ antippen" : "Keine Waffe in der Hand – Rechtsklick, 1–9 oder Q/E",
                             sSmallCenter, new Color(1f, 0.85f, 0.5f));
             }
-            else if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null)
+            else if (IsMyTurn() && w.Phase == Phase.Turn && !w.HasFired && act != null && at != null
+                     && (!touchUi || (Time.time < weaponInfoUntil && !weaponMenu)))   // Handy: nur kurz nach dem Wechsel
             {
                 int wi = (int)w.Weapon;
                 var cd = Defs.Def(wi);
                 int am = wi < at.Ammo.Length ? at.Ammo[wi] : 0;
-                bool leftSide = act.Facing > 0; // schaut nach rechts → Kasten links
+                bool leftSide = act.Facing > 0 && !touchUi; // schaut nach rechts → Kasten links
                 float ph = 172f;
-                float py = leftSide ? Mathf.Max(170f, teamPanel.yMax + 10f) : (touchUi ? 74f : 170f);
-                Rect ir = new Rect(leftSide ? 12f : VW - 316f, py, 304f, ph);
+                float py = leftSide ? Mathf.Max(170f, teamPanel.yMax + 10f) : (touchUi ? miniRect.yMax + 12f : 170f);
+                Rect ir = new Rect(leftSide ? 12f : VW - 316f - safeR, py, 304f, ph);
                 GUI.Box(R(ir), GUIContent.none, sPanel);
                 GUI.DrawTexture(R(ir.x + 8, ir.y + 8, 36, 36), ProcTex.WeaponIcon(wi).texture, ScaleMode.ScaleToFit);
                 ShadowLabel(R(ir.x + 52, ir.y + 12, 244, 28), cd.Name + "  " + (am < 0 ? "∞" : am + "x"), sSmall, new Color(1f, 0.75f, 0.35f));
@@ -1774,7 +1819,13 @@ namespace Clunks
                     "A/D laufen  •  W/S/Maus zielen  •  Shift/Linksklick = feuern  •  Leertaste springen (2x = Salto)  •  Rechtsklick: Waffen (dann Mausrad)  •  1-0, Q/E  •  Mausrad: Zoom  •  Rechts ziehen: Kamera",
                     sTiny, new Color(1f, 1f, 1f, 0.8f));
             else if (!IsMyTurn() && w.Phase != Phase.GameOver && at != null)
-                ShadowLabel(R(0, VH - 34, VW, 24), at.Name + " ist am Zug …", sSmallCenter, new Color(1f, 1f, 1f, 0.8f));
+            {
+                bool playing = false;
+                foreach (var t in w.Teams) if (t.HasMember(net.LocalId)) { playing = true; break; }
+                string line = Loc.T(at.Name + " ist am Zug …");
+                if (!playing) line = Loc.T(touchUi ? "ZUSCHAUER – ziehen: Kamera, zwei Finger: Zoom" : "ZUSCHAUER – rechts ziehen: Kamera, Mausrad: Zoom") + "   •   " + line;
+                ShadowLabel(R(0, VH - 34, VW, 24), line, sSmallCenter, new Color(1f, 1f, 1f, 0.8f));
+            }
 
             // Spielende
             if (w.Phase == Phase.GameOver)

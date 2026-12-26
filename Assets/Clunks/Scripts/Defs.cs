@@ -103,6 +103,7 @@ namespace Clunks
         }
 
         public const int MaxTeams = 16;
+        public const int SpectatorSlots = 16;   // zusätzliche Online-Plätze zum Zuschauen
         public const float TurnCountdown = 3f;    // Sekunden „3-2-1“ vor jedem Zug
 
         // Kisten (keine Waffen, nutzen aber die Geschoss-Liste)
@@ -364,20 +365,20 @@ namespace Clunks
         public static string HowTo(int i, bool touch)
         {
             string fire = touch ? "FEUER" : "Shift/Linksklick";
-            string aim = touch ? "Zielen hoch/runter" : "W/S oder Maus";
+            string aim = touch ? "Ziel-Stick" : "W/S oder Maus";
             var d = Def(i);
             if (!IsCustom(i))
             {
                 switch ((WeaponId)i)
                 {
                     case WeaponId.Girder:
-                        return (touch ? "In die Welt tippen = Position, Drehen +/-" : "Maus = Position, W/S = drehen") + ", " + (touch ? "BAUEN" : "Shift/Klick = bauen") + ". Rot = geht hier nicht.";
+                        return (touch ? "Tippen oder Ziel-Stick = Position, Drehen +/-" : "Maus = Position, W/S = drehen") + ", " + (touch ? "BAUEN" : "Shift/Klick = bauen") + ". Rot = geht hier nicht.";
                     case WeaponId.Jetpack:
                         return fire + " halten = Schub nach oben, " + (touch ? "< >" : "A/D") + " = lenken, " + (touch ? "Springen" : "Leertaste") + " = aus.";
                     case WeaponId.Torch:
                         return aim + " = Richtung, " + fire + " = losbrennen. Brennt sich ca. 2,5 s durch.";
                     case WeaponId.ScrapRain:
-                        return (touch ? "Tippen oder < > / hoch/runter" : "Maus oder WASD") + " = Ziel, " + (touch ? "Richtung-Knopf" : "Leertaste") + " = von links/rechts, " + (touch ? "ABWERFEN" : "Shift/Klick") + ".";
+                        return (touch ? "Tippen oder Ziel-Stick" : "Maus oder WASD") + " = Ziel, " + (touch ? "Richtung-Knopf" : "Leertaste") + " = von links/rechts, " + (touch ? "ABWERFEN" : "Shift/Klick") + ".";
                     case WeaponId.Hammer:
                         return "Direkt neben den Gegner stellen, in seine Richtung schauen, " + fire + ".";
                     case WeaponId.Repair:
@@ -391,7 +392,7 @@ namespace Clunks
                     case WeaponId.Drill:
                         return fire + " = bohren. Geht ca. 2 s senkrecht nach unten, Figuren darunter nehmen Schaden.";
                     case WeaponId.Teleport:
-                        return (touch ? "In die Welt tippen" : "Maus oder WASD") + " = Ziel, " + (touch ? "BEAMEN" : "Shift/Klick") + ". Rot = kein Platz.";
+                        return (touch ? "Tippen oder Ziel-Stick" : "Maus oder WASD") + " = Ziel, " + (touch ? "BEAMEN" : "Shift/Klick") + ". Rot = kein Platz.";
                     case WeaponId.Blower:
                         return aim + " zielen, " + fire + " = Druckluftstoß (Reichweite ca. 10 Figuren).";
                     case WeaponId.SelfDestruct:

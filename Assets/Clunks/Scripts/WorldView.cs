@@ -262,13 +262,16 @@ namespace Clunks
                 if (v.Root.activeSelf != b.Alive) v.Root.SetActive(b.Alive);
                 if (!b.Alive) { v.Init = false; continue; }
 
-                if (!v.Init || (v.Pos - b.Pos).sqrMagnitude > 80f * 80f)
+                // Lücken zwischen Netzwerkpaketen: fliegende Figuren in Flugrichtung weiterbewegen
+                Vector2 goal = b.Pos;
+                if (!b.Grounded && !b.Sunk && b.Id != w.PredictedBot) goal += b.Vel * Mathf.Min(w.SnapAge, 0.1f);
+                if (!v.Init || (v.Pos - goal).sqrMagnitude > 80f * 80f)
                 {
-                    v.Pos = b.Pos;
-                    v.LastPos = b.Pos;
+                    v.Pos = goal;
+                    v.LastPos = goal;
                     v.Init = true;
                 }
-                else v.Pos = Vector2.Lerp(v.Pos, b.Pos, 1f - Mathf.Exp(-dt * 30f));
+                else v.Pos = Vector2.Lerp(v.Pos, goal, 1f - Mathf.Exp(-dt * (b.Id == w.PredictedBot ? 60f : 30f)));
 
                 float moved = Mathf.Abs(v.Pos.x - v.LastPos.x);
                 v.LastPos = v.Pos;
@@ -385,8 +388,9 @@ namespace Clunks
                     projs[p.Id] = pv;
                 }
                 pv.Seen = true;
-                if ((pv.Pos - p.Pos).sqrMagnitude > 200f * 200f) pv.Pos = p.Pos;
-                else pv.Pos = Vector2.Lerp(pv.Pos, p.Pos, 1f - Mathf.Exp(-dt * 25f));
+                Vector2 pgoal = p.Resting ? p.Pos : p.Pos + p.Vel * Mathf.Min(w.SnapAge, 0.2f);
+                if ((pv.Pos - pgoal).sqrMagnitude > 200f * 200f) pv.Pos = pgoal;
+                else pv.Pos = Vector2.Lerp(pv.Pos, pgoal, 1f - Mathf.Exp(-dt * 25f));
                 pv.Go.transform.position = Defs.ToWorld(pv.Pos);
 
                 bool flying = !p.Resting && p.Vel.sqrMagnitude > 1f;

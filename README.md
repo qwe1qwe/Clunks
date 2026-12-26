@@ -26,7 +26,7 @@ Gespielt wird im LAN, online per Code (PC und Handy gemischt) oder per Hot-Seat 
 | **Hot-Seat** | *Lokal (Hot-Seat)*: komplett offline, ganz ohne Netzwerk, also auch im Browser. Bis zu 16 Teams teilen sich ein Gerät. |
 | **Browser** | WebGL-Build: Online per Code und Hot-Seat funktionieren. LAN-Suche und direkte IP gehen im Browser technisch nicht. |
 | **Gemischt** | Der Host kann zusätzlich lokale Teams anlegen, während andere per LAN mitspielen. |
-| **Zuschauer** | Wer während eines Matches beitritt, schaut zu und spielt ab der nächsten Runde mit. |
+| **Zuschauer** | *Zuschauen* neben *Beitreten* (Code, LAN-Liste, Einladungslink) oder in der Lobby *Nur zuschauen*. Zuschauer haben kein Team, auf sie wird beim Start nicht gewartet, und sie belegen keinen der 16 Team-Plätze (online bis zu 16 zusätzlich). Auch der Host kann zuschauen. Wer während eines Matches beitritt, sieht zu und spielt ab dem nächsten Match mit. |
 | **Gemeinsames Team** | Mehrere Spieler können ein Team teilen und wechseln sich Zug für Zug ab. Online/LAN: in der Lobby bei einem Team auf *Beitreten* (zurück mit *Eigenes Team*). Am selben Gerät: Namen eintippen und beim Team auf *+ Spieler*. |
 
 Ports: **UDP 7777** (Spiel) und **UDP 47777** (LAN-Suche). Beim ersten Hosten unter Windows
@@ -37,17 +37,19 @@ die Firewall-Abfrage bestätigen.
 | Aktion | PC | Handy (Touch) |
 |---|---|---|
 | Laufen | A / D oder Pfeiltasten | < > unten links |
-| Zielen | W / S oder Maus bewegen | Zielen hoch/runter |
+| Zielen | W / S oder Maus bewegen | Ziel-Stick links über den Lauf-Knöpfen: Richtung ziehen. Je weiter weg der Finger, desto feiner |
 | Feuern (halten = Kraft) | Shift oder linke Maustaste halten | FEUER halten |
 | Springen / Rückwärtssalto | Leertaste (oder Enter), 2× schnell = Salto | Springen, 2× = Salto |
 | Waffe | **Rechtsklick** öffnet die Waffenauswahl, dann Mausrad oder Klick. Alternativ 1–9, 0, Q/E | „Waffen“-Knopf, dann tippen |
-| Stahlträger | Maus = Position, W/S drehen, Shift/Klick = bauen | in die Welt tippen, Drehen +/-, BAUEN |
-| Luftschlag | Maus oder WASD = Ziel, Leertaste = von links/rechts, Shift/Klick = abwerfen | tippen oder Pfeile, Richtung, ABWERFEN |
+| Stahlträger | Maus = Position, W/S drehen, Shift/Klick = bauen | tippen oder Ziel-Stick, Drehen +/-, BAUEN |
+| Luftschlag | Maus oder WASD = Ziel, Leertaste = von links/rechts, Shift/Klick = abwerfen | tippen oder Ziel-Stick, Richtung, ABWERFEN |
 | Jetpack | Shift halten = Schub, A/D lenken, Leertaste = aus | SCHUB halten, < > lenken |
 | Kamera | Mausrad (bei geschlossener Waffenauswahl) oder Numpad +/- zoomen, rechte Maustaste ziehen | 1 Finger ziehen, 2 Finger zoomen |
 | Menü | Esc | Menü oben rechts |
 
-Jeder Zug startet mit Waffe 1 (Nietenkanone).
+Jeder Zug startet ohne Waffe in der Hand.
+
+**Handy:** Das Spiel läuft im Querformat. Textfelder öffnen einen eigenen Eingabedialog am oberen Rand, den die Tastatur nicht verdeckt. Listen lassen sich mit dem Finger verschieben.
 
 ## Eigener Flair und Taktik
 
@@ -125,6 +127,9 @@ Jeder Zug startet mit Waffe 1 (Nietenkanone).
 Assets/Clunks/Scripts
   Bootstrap.cs     Start ohne Szenen-Setup
   Game.cs          Ablauf, Verbindung, Eingaben, Kamera-Steuerung
+  GameTouch.cs     Handy: Ziel-Stick, Knopf-Anordnung, Texteingabe, Wischen in Listen
+  NetSync.cs       Mitspieler: Empfangspuffer und Vorhersage der eigenen Figur
+  BotPhysics.cs    Bewegung der Figuren (Host und Vorhersage nutzen dieselbe)
   GameUi.cs        Menüs, Lobby, HUD, Touch-Buttons (IMGUI, auflösungsunabhängig)
   Server.cs        Host-autoritative Simulation: Physik, Waffen, Runden, Lobby
   WorldState.cs    Spielzustand + Snapshot-Serialisierung
@@ -224,7 +229,7 @@ Als Host im Browser gibt es in der Lobby **„Link kopieren“**: Der Link öffn
 - **Neue Baukasten-Felder** für eigene Waffen (per Mod-JSON): group, desc, crates, count, spread, bounces, splitTime, knock (negativ = heranziehen), carve, heal, drill, teleport, girder, quake.
 - **Waffenleiste in festen Gruppen:** Schießen, Werfen, Spezial, Bewegen, Bauen & Heilen, dann eigene Mod-Waffen – jede Gruppe in einer eigenen Zeile mit Beschriftung, immer in derselben Reihenfolge. Q/E und das Mausrad blättern in dieser Reihenfolge.
 - **Keine Waffe zu Zugbeginn:** Jeder Zug startet ohne Waffe in der Hand, ebenso nach Jetpack, Brenner, Bohrer und Seilwinde. Ein Klick (z. B. ins Browserfenster) schießt also nicht versehentlich, sondern öffnet die Waffenauswahl.
-- **Netzwerk:** Der Spielstand geht 30x pro Sekunde an die Mitspieler, und zwar unzuverlässig-sequenziert: Bei hohem Ping stauen sich keine veralteten Pakete. Eingaben laufen genauso, nur Ereignisse (Explosionen, Gelände, Lobby) gehen zuverlässig. Mitspieler sehen unten links ihren Ping zum Host.
+- **Netzwerk:** Der Host schickt 30x pro Sekunde kompakte Zustandspakete (höchstens 960 Byte, passt in ein Netzwerkpaket). Staut es sich bei einem Mitspieler, bekommt nur er vorübergehend weniger Pakete statt einer wachsenden Warteschlange. Mitspieler berechnen ihre eigene Figur sofort selbst voraus (`NetSync.cs`, `BotPhysics.cs`), Zielen und Aufladen passieren lokal, und beim Schuss werden Winkel und Stärke exakt übertragen. Schwankungen gleicht ein kleiner Puffer aus (höchstens 120 ms). Mitspieler sehen ihren Ping zum Host.
 - **Bereit vor dem Start:** Jeder Mitspieler drückt in der Lobby „Bereit“. Bei jedem Namen steht „bereit“ oder „nicht bereit“. Der Host kann erst starten, wenn alle bereit sind; nach jedem Spiel wird das zurückgesetzt. Spieler am Host-Gerät zählen automatisch als bereit.
 - **Splittergranate** ist standardmäßig dabei (als eigene Waffe in den Mods, abschaltbar): springt, explodiert nach 3 s und verstreut 6 Splitter.
 - **3-2-1 vor jedem Zug:** Die Kamera zoomt schon auf die Figur, die gleich dran ist. Erst nach dem Countdown läuft die Zugzeit und man kann steuern. Fällt gerade eine Kiste, wird sie vorher kurz gezeigt.

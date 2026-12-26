@@ -73,6 +73,7 @@ namespace Clunks
         readonly List<int> tmpIds = new List<int>();
         float pinchPrev;
         bool wheelUsed;
+        float wheelAcc;
         bool lastAcidRising;
         int lastWeaponShown = -1;
         float weaponInfoUntil;
@@ -149,7 +150,8 @@ namespace Clunks
             net.ClientConnected = () =>
             {
                 ui = UiState.Lobby;
-                net.SendToServer(MsgIO.Build(MsgType.Hello, w => w.Write(playerName)));
+                bool watch = watchOnly;
+                net.SendToServer(MsgIO.Build(MsgType.Hello, w => { w.Write(playerName); w.Write(watch); }));
             };
             net.ClientDisconnected = reason =>
             {
@@ -160,7 +162,9 @@ namespace Clunks
                 }
             };
 
+            sync = new NetSync((d, fast) => net.SendToServer(d, fast));
             rig = new CameraRig();
+            SetupMobile();
             fx = new Fx { Rig = rig };
             backdrop = new Backdrop(rig.Cam);
             Sfx.Create(gameObject, rig.Cam);
@@ -201,6 +205,9 @@ namespace Clunks
 
             disc.Update();
             if (server != null) server.Update(dt);
+
+            if (server == null && World != null) sync.Pump(Time.unscaledTime, ApplyFromServer);
+            PollTextInput();
 
             GatherPointers();
 
@@ -295,7 +302,7 @@ namespace Clunks
             ui = UiState.Connecting;
             try
             {
-                string code = await net.StartRelayHost(Defs.MaxTeams - 1);
+                string code = await net.StartRelayHost(Defs.MaxTeams - 1 + Defs.SpectatorSlots);
                 if (string.IsNullOrEmpty(code)) throw new System.Exception("Host konnte nicht gestartet werden.");
                 hostCode = code;
                 server = new Server(this, net, playerName);
@@ -391,6 +398,8 @@ namespace Clunks
             EndMatchLocal();
             disc.Stop();
             cTeams.Clear();
+            cSpectators.Clear();
+            sync.Clear();
             cInMatch = false;
             paused = false;
             hostCode = "";
@@ -401,7 +410,37 @@ namespace Clunks
         // Nachrichten vom Server
         // =====================================================================
 
+        NetSync sync;                 // glättet und sagt voraus (nur als Mitspieler)
+        bool watchOnly;               // beim Beitreten nur zuschauen
+        readonly List<KeyValuePair<ulong, string>> cSpectators = new List<KeyValuePair<ulong, string>>();
+
+        /// <summary>Schaut dieses Gerät nur zu (kein eigenes Team in der Lobby)?</summary>
+        bool Spectating => server != null ? server.Spectators.Contains(net.LocalId) : cSpectators.Exists(k => k.Key == net.LocalId);
+        string SpectatorNames
+        {
+            get
+            {
+                if (server != null) return server.SpectatorNames();
+                var l = new List<string>();
+                foreach (var k in cSpectators) l.Add(k.Value);
+                return string.Join(", ", l);
+            }
+        }
+
         void HandleFromServer(byte[] data)
+        {
+            if (data.Length == 0) return;
+            var type = (MsgType)data[0];
+            if (type == MsgType.Lobby || type == MsgType.MatchStart)
+            {
+                // Lobby und Matchstart gelten sofort – vorher alles abarbeiten, was noch im Puffer liegt
+                if (World != null) sync.Pump(Time.unscaledTime, ApplyFromServer, true);
+                ApplyFromServer(data);
+            }
+            else if (World != null) sync.Enqueue(data, Time.unscaledTime);
+        }
+
+        void ApplyFromServer(byte[] data)
         {
             try
             {
@@ -420,7 +459,19 @@ namespace Clunks
                             BeginMatchLocal(WorldState.ReadStart(r), null);
                             break;
                         case MsgType.Snapshot:
-                            if (World != null) World.ReadSnapshot(r);
+                            if (World != null)
+                            {
+                                r.ReadUInt16();
+                                r.ReadSingle();
+                                bool hasAck = r.ReadBoolean();
+                                ushort ack = r.ReadUInt16();
+                                float age = r.ReadUInt16() / 1000f;
+                                World.ReadSnapshot(r);
+                                sync.OnSnapshot(World, Terrain, IsMyTurn(), hasAck, ack, age);
+                            }
+                            break;
+                        case MsgType.TeamInfo:
+                            if (World != null) World.ReadTeams(r);
                             break;
                         default:
                             HandleEvent(t, r);
@@ -437,8 +488,11 @@ namespace Clunks
         void ReadLobby(BinaryReader r)
         {
             cInMatch = r.ReadBoolean();
-            string json = r.ReadString();
-            try { cCfg = ModConfig.FromJson(json); } catch { }
+            if (r.ReadBoolean())   // Regelwerk kommt nur mit, wenn es sich geändert hat
+            {
+                string json = r.ReadString();
+                try { cCfg = ModConfig.FromJson(json); } catch { }
+            }
             int n = r.ReadByte();
             cTeams.Clear();
             for (int i = 0; i < n; i++)
@@ -459,6 +513,9 @@ namespace Clunks
             cHostId = r.ReadUInt64();
             int nr = r.ReadByte();
             for (int i = 0; i < nr; i++) cReady.Add(r.ReadUInt64());
+            cSpectators.Clear();
+            int ns = r.ReadByte();
+            for (int i = 0; i < ns; i++) { ulong sid = r.ReadUInt64(); cSpectators.Add(new KeyValuePair<ulong, string>(sid, r.ReadString())); }
         }
 
         /// <summary>Vom Server (Host) für lokale Effekte aufgerufen.</summary>
@@ -683,6 +740,7 @@ namespace Clunks
         public void BeginMatchLocal(WorldState ws, ScrapTerrain t)
         {
             EndMatchLocal();
+            sync.Clear();
             World = ws;
             Defs.Apply(ws.Cfg);
             if (t == null)
@@ -842,7 +900,8 @@ namespace Clunks
             if (miniVisible && miniRect.Contains(v)) return true;
             if (bMenu.Visible && bMenu.R.Contains(v)) return true;
             HudBtn[] all = { bLeft, bRight, bUp, bDown, bFire, bJump, bWeapons };
-            foreach (var b in all) if (b.Visible && b.R.Contains(v)) return true;
+            foreach (var b in all) if (b.Visible && Hit(b).Contains(v)) return true;
+            if (stickVisible && (v - stickPos).sqrMagnitude < 1.35f * 1.35f * StickR * StickR) return true;
             foreach (var b in bWeap) if (b.Visible && b.R.Contains(v)) return true;
             if (!miniVisible) foreach (var br in barRows) if (br.ShowLabel && br.LabelRect.Contains(v)) return true;
             return false;
@@ -856,19 +915,7 @@ namespace Clunks
             bool turn = w.Phase == Phase.Turn && !w.HasFired;
             bool showTouch = touchUi && my;
 
-            bLeft.R = new Rect(24, VH - 150, 120, 120);
-            bRight.R = new Rect(156, VH - 150, 120, 120);
-            bFire.R = new Rect(W - 184, VH - 184, 160, 160);
-            bJump.R = new Rect(W - 330, VH - 134, 130, 110);
-            bUp.R = new Rect(W - 150, VH - 390, 120, 90);
-            bDown.R = new Rect(W - 150, VH - 292, 120, 90);
-            bMenu.R = new Rect(W - 86, 12, 74, 52);
-            bWeapons.R = new Rect(W - 330, VH - 250, 130, 100);
-
-            bLeft.Visible = bRight.Visible = bJump.Visible = showTouch;
-            bUp.Visible = bDown.Visible = bFire.Visible = showTouch && turn;
-            bMenu.Visible = true;
-            bWeapons.Visible = showTouch && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
+            LayoutTouch(w, W, showTouch, turn);
 
             // Waffenleiste zeigt nur, was das aktive Team gerade wirklich hat (Munition > 0 oder unbegrenzt)
             barIdx.Clear();
@@ -881,7 +928,7 @@ namespace Clunks
             // Waffenleiste: je Gruppe eine eigene Zeile (immer gleiche Reihenfolge), am PC unten, mit Touch oben
             float bw = 74f, bh = 58f, gap = 5f, labW = 96f;
             float areaX = 20f, areaW = W - 40f;
-            if (touchUi) { bw = 66f; bh = 54f; areaX = 250f; areaW = W - 250f - 90f; }
+            if (touchUi) { bw = 66f; bh = 54f; areaX = 250f + safeL; areaW = W - 250f - 90f - safeL - safeR; }
             float rowX = areaX + labW;
             int perRow = Mathf.Max(1, Mathf.FloorToInt((areaW - labW + gap) / (bw + gap)));
             // Zeilen aufbauen
@@ -899,6 +946,7 @@ namespace Clunks
                 barRows[barRows.Count - 1].Count = inRowCount;
             }
             int rows = Mathf.Max(1, barRows.Count);
+            if (touchUi) bh = Mathf.Min(bh, (VH - 172f - 40f) / rows - gap);   // viele Waffen: Zeilen etwas flacher
             float y0 = touchUi ? 172f : VH - 34f - rows * (bh + gap) + gap;
             if (!(my && turn)) weaponMenu = false;
             bool weapVis = weaponMenu && my && turn && !w.Charging && !w.JetActive && w.TorchTime <= 0f;
@@ -916,15 +964,15 @@ namespace Clunks
                 }
             }
 
-            // Minikarte unten links (mit Touch über den Lauf-Knöpfen); weg, solange die Waffenleiste offen ist
-            float mw = 210f, mh = Mathf.Clamp(mw * Defs.MapH / Mathf.Max(1f, Defs.MapW), 50f, 120f);
-            miniRect = new Rect(12f, touchUi ? VH - 150f - mh - 14f : VH - mh - 40f, mw, mh);
+            // Minikarte unten links; mit Touch oben rechts, weil unten links Laufen und Zielen liegen
+            float mw = touchUi ? 170f : 210f, mh = Mathf.Clamp(mw * Defs.MapH / Mathf.Max(1f, Defs.MapW), 50f, 120f);
+            miniRect = touchUi ? new Rect(W - safeR - mw - 12f, 74f, mw, mh) : new Rect(12f, VH - mh - 40f, mw, mh);
             miniVisible = !weapVis;
 
             int teams = w.Teams.Count;
             float ph = 14f;
             foreach (var t in w.Teams) ph += TeamRowHeight(t);
-            teamPanel = new Rect(10, 10, 250, ph);
+            teamPanel = new Rect(10 + safeL, 10, 250, ph);
         }
 
         void UpdateButtons()
@@ -942,11 +990,23 @@ namespace Clunks
                 foreach (var p in ptrs)
                 {
                     bool onUi;
-                    if (ptrUi.TryGetValue(p.Id, out onUi) && onUi && b.R.Contains(ToV(p.Screen))) { held = true; break; }
+                    if (!ptrUi.TryGetValue(p.Id, out onUi) || !onUi || p.Id == stickPtr) continue;
+                    // Feuer/Springen: der Finger darf abrutschen, solange er dort begonnen hat (sonst löst der Schuss zu früh aus)
+                    Vector2 st;
+                    bool sticky = ptrStart.TryGetValue(p.Id, out st) && (b == bFire || b == bJump);
+                    Vector2 v = ToV(sticky ? st : p.Screen);
+                    if (Hit(b).Contains(v)) { held = true; break; }
                 }
             }
             b.Pressed = held && !b.Held;
             b.Held = held;
+        }
+
+        /// <summary>Berührungsfläche: mit Touch etwas größer als der sichtbare Knopf.</summary>
+        Rect Hit(HudBtn b)
+        {
+            if (!touchUi || b == bMenu || System.Array.IndexOf(bWeap, b) >= 0) return b.R;
+            return new Rect(b.R.x - 8f, b.R.y - 8f, b.R.width + 16f, b.R.height + 16f);
         }
 
         void UpdateMatch(float dt)
@@ -995,6 +1055,7 @@ namespace Clunks
             lastAcidRising = w.AcidRising;
 
             LayoutHud();
+            UpdateStick();
             UpdateButtons();
             // Menü-Knopf wird im OnGUI per Klick ausgewertet (zuverlässiger als die Zeiger-Abfrage)
             if (bWeapons.Pressed) weaponMenu = !weaponMenu;
@@ -1041,6 +1102,7 @@ namespace Clunks
                     if (InputBridge.Held(K.Right) || bRight.Held) d.x += 1f;
                     if (InputBridge.Held(K.Up) || bUp.Held) d.y += 1f;
                     if (InputBridge.Held(K.Down) || bDown.Held) d.y -= 1f;
+                    if (stickActive) d += stickVec;
                     if (d != Vector2.zero)
                     {
                         localTarget += d * 420f * dt;
@@ -1056,6 +1118,11 @@ namespace Clunks
                 {
                     // Bei Stahlträgern drehen hoch/runter den Träger statt zu zielen
                     if (InputBridge.Down(K.Up) || bUp.Pressed) rotate = 1;
+                    if (stickActive && localHasTarget)
+                    {
+                        localTarget += stickVec * 260f * dt;
+                        targetChanged = true;
+                    }
                     if (InputBridge.Down(K.Down) || bDown.Pressed) rotate = -1;
                     if (!localHasTarget && a != null)
                     {
@@ -1073,6 +1140,15 @@ namespace Clunks
                 {
                     if (InputBridge.Held(K.Up) || bUp.Held) aim += 1;
                     if (InputBridge.Held(K.Down) || bDown.Held) aim -= 1;
+                    // Ziel-Stick: Richtung ziehen = genau dorthin zielen
+                    if (stickActive && w.Phase == Phase.Turn && stickVec.sqrMagnitude > 0.04f)
+                    {
+                        if (Mathf.Abs(stickVec.x) > 0.06f) stickFacing = (sbyte)(stickVec.x >= 0f ? 1 : -1);
+                        absF = stickFacing;
+                        absAim = Mathf.Clamp(Mathf.Atan2(stickVec.y, Mathf.Abs(stickVec.x)) * Mathf.Rad2Deg, Defs.AimMin, Defs.AimMax);
+                        hasAbs = true;
+                    }
+                    else if (a != null) stickFacing = a.Facing;
                 }
                 fire = InputBridge.Held(K.Fire) || bFire.Held;
                 jump = !craning && (InputBridge.Down(K.Jump) || bJump.Pressed);
@@ -1088,9 +1164,10 @@ namespace Clunks
                     && !w.JetActive && w.TorchTime <= 0f)
                 {
                     float sw = InputBridge.Scroll;
-                    if (sw > 0.01f) weap = CycleWeapon(w, -1);
-                    else if (sw < -0.01f) weap = CycleWeapon(w, +1);
-                    wheelUsed = Mathf.Abs(sw) > 0.01f;
+                    wheelAcc += sw;   // Touchpads liefern viele kleine Werte: erst ab einer ganzen Raste wechseln
+                    if (wheelAcc >= 0.9f) { weap = CycleWeapon(w, -1); wheelAcc = 0f; }
+                    else if (wheelAcc <= -0.9f) { weap = CycleWeapon(w, +1); wheelAcc = 0f; }
+                    wheelUsed = Mathf.Abs(sw) > 0.001f;
                 }
 
                 if (InputBridge.HasMouse)
@@ -1127,7 +1204,23 @@ namespace Clunks
             else mouseFiring = false;
             lastMouse = InputBridge.MousePos;
 
-            SendIntent(my, move, aim, fire, jump, weap, hasAbs, absAim, absF, targetChanged);
+            if (server != null) SendIntent(my, move, aim, fire, jump, weap, hasAbs, absAim, absF, targetChanged);
+            else
+            {
+                if (my && weap >= 0)
+                {
+                    byte wb = (byte)weap;
+                    sync.SelectWeapon(w, weap, Time.unscaledTime);
+                    net.SendToServer(MsgIO.Build(MsgType.CmdWeapon, wr => wr.Write(wb)));
+                }
+                sync.Frame(w, Terrain, Time.unscaledTime, dt, my, act, new PlayerInput
+                {
+                    Move = move, AimDir = aim, Fire = fire, Jump = jump,
+                    HasAbs = hasAbs, AbsAim = absAim, AbsFacing = absF,
+                    HasTarget = localHasTarget, Target = localTarget
+                });
+                w.SnapAge = Mathf.Max(0f, Time.unscaledTime - sync.LastSnapAt);
+            }
             if (my && rotate != 0)
             {
                 sbyte rd = (sbyte)rotate;
@@ -1264,7 +1357,7 @@ namespace Clunks
                 var p0 = freePtrs[0];
                 var p1 = freePtrs[1];
                 float d = Vector2.Distance(p0.Screen, p1.Screen);
-                if (pinchPrev > 1f) rig.ZoomTo(rig.TargetSize * pinchPrev / Mathf.Max(d, 1f));
+                if (pinchPrev > 1f) rig.ZoomTo(rig.Size * pinchPrev / Mathf.Max(d, 1f));
                 pinchPrev = d;
                 Vector2 a0, a1;
                 if (ptrPrev.TryGetValue(p0.Id, out a0) && ptrPrev.TryGetValue(p1.Id, out a1))
@@ -1282,7 +1375,7 @@ namespace Clunks
             if (InputBridge.HasMouse)
             {
                 float s = InputBridge.Scroll;
-                if (Mathf.Abs(s) > 0.01f && !wheelUsed) rig.Zoom(s > 0f ? 0.88f : 1.14f);
+                if (Mathf.Abs(s) > 0.001f && !wheelUsed && !paused) rig.Zoom(Mathf.Pow(0.86f, s));
                 if (InputBridge.Held(K.ZoomIn)) rig.Zoom(1f - Time.deltaTime * 1.5f);
                 if (InputBridge.Held(K.ZoomOut)) rig.Zoom(1f + Time.deltaTime * 1.5f);
                 Vector2 m = InputBridge.MousePos;

@@ -313,60 +313,60 @@ namespace Clunks
                     var old = GUI.color;
                     if (edTool == k) GUI.color = new Color(1f, 0.7f, 0.35f);
                     int kk = k;
-                    if (GUILayout.Button(EdTools[k], sButton, GUILayout.Height(S(34)))) edTool = kk;
+                    if (GUILayout.Button(EdTools[k], sBtnSmall, GUILayout.Height(S(34)))) edTool = kk;
                     GUI.color = old;
                 }
                 GUILayout.EndHorizontal();
             }
             GUILayout.BeginHorizontal();
             GUILayout.Label("Pinsel", sSmall, GUILayout.Width(S(70)));
-            if (GUILayout.Button("-", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) edBrush = Mathf.Max(0, edBrush - 1);
+            if (GUILayout.Button("-", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) edBrush = Mathf.Max(0, edBrush - 1);
             GUILayout.Label((edBrush * 2 + 1).ToString(), sCenter, GUILayout.Width(S(50)));
-            if (GUILayout.Button("+", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) edBrush = Mathf.Min(30, edBrush + 1);
+            if (GUILayout.Button("+", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) edBrush = Mathf.Min(30, edBrush + 1);
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
             int si = SizeIndexFor(edMap.W);
-            if (GUILayout.Button("<", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) EdResize(si - 1);
+            if (GUILayout.Button("<", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) EdResize(si - 1);
             GUILayout.Label(ModConfig.Sizes[si], sCenter);
-            if (GUILayout.Button(">", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) EdResize(si + 1);
+            if (GUILayout.Button(">", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) EdResize(si + 1);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("<", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) { edMap.Theme = (edMap.Theme + Themes.All.Length + 1) % (Themes.All.Length + 1) - 1; edDirty = true; }
+            if (GUILayout.Button("<", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) { edMap.Theme = (edMap.Theme + Themes.All.Length + 1) % (Themes.All.Length + 1) - 1; edDirty = true; }
             GUILayout.Label(edMap.Theme < 0 ? "Welt: Lobby" : Themes.All[edMap.Theme].Name, sCenter);
-            if (GUILayout.Button(">", sButton, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) { edMap.Theme = (edMap.Theme + 2) % (Themes.All.Length + 1) - 1; edDirty = true; }
+            if (GUILayout.Button(">", sBtnSmall, GUILayout.Width(S(40)), GUILayout.Height(S(30)))) { edMap.Theme = (edMap.Theme + 2) % (Themes.All.Length + 1) - 1; edDirty = true; }
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
             GUI.enabled = edUndo.Count > 0;
-            if (GUILayout.Button("Rückgängig", sButton, GUILayout.Height(S(32)))) EdUndo();
+            if (GUILayout.Button("Rückgängig", sBtnSmall, GUILayout.Height(S(32)))) EdUndo();
             GUI.enabled = true;
-            if (GUILayout.Button("Zufällig", sButton, GUILayout.Height(S(32)))) { EdPushUndo(); EdRandom(); }
+            if (GUILayout.Button("Zufällig", sBtnSmall, GUILayout.Height(S(32)))) { EdPushUndo(); EdRandom(); }
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Flacher Boden", sButton, GUILayout.Height(S(32)))) { EdPushUndo(); EdFlatGround(); }
-            if (GUILayout.Button("Leeren", sButton, GUILayout.Height(S(32)))) { EdPushUndo(); Array.Clear(edMap.Cells, 0, edMap.Cells.Length); edDirty = true; }
+            if (GUILayout.Button("Flacher Boden", sBtnSmall, GUILayout.Height(S(32)))) { EdPushUndo(); EdFlatGround(); }
+            if (GUILayout.Button("Leeren", sBtnSmall, GUILayout.Height(S(32)))) { EdPushUndo(); Array.Clear(edMap.Cells, 0, edMap.Cells.Length); edDirty = true; }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(S(6));
             GUILayout.Label("Name", sTiny);
-            edMap.Name = GUILayout.TextField(edMap.Name ?? "", 24, sField);
+            edMap.Name = Field("map", "Name der Karte", edMap.Name, 24);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Speichern", sButton, GUILayout.Height(S(34))))
+            if (GUILayout.Button("Speichern", sBtnSmall, GUILayout.Height(S(34))))
             {
                 MapStore.Save(edMap);
                 EdMessage(Loc.T("Gespeichert: ") + edMap.Name + (edMap.Spawns.Count < 2 ? Loc.T(" (Tipp: Startpunkte setzen)") : ""));
             }
-            if (GUILayout.Button(edShowLoad ? "Liste zu" : "Laden", sButton, GUILayout.Height(S(34)))) edShowLoad = !edShowLoad;
+            if (GUILayout.Button(edShowLoad ? "Liste zu" : "Laden", sBtnSmall, GUILayout.Height(S(34)))) edShowLoad = !edShowLoad;
             GUILayout.EndHorizontal();
-            if (GUILayout.Button("Code kopieren (teilen)", sButton, GUILayout.Height(S(32))))
+            if (GUILayout.Button("Code kopieren (teilen)", sBtnSmall, GUILayout.Height(S(32))))
             {
                 WebBridge.Copy(edMap.Encode());
                 EdMessage("Karten-Code kopiert.");
             }
             GUILayout.BeginHorizontal();
-            edImport = UnityEngine.GUILayout.TextField(edImport ?? "", sField, GUILayout.Width(S(150)));
-            if (GUILayout.Button("Code laden", sButton, GUILayout.Height(S(32))))
+            edImport = Field("mapcode", "Karten-Code", edImport, 0, GUILayout.Width(S(150)));
+            if (GUILayout.Button("Code laden", sBtnSmall, GUILayout.Height(S(32))))
             {
                 var m = CustomMap.Decode(edImport);
                 if (m == null) EdMessage("Ungültiger Karten-Code.");
@@ -375,7 +375,7 @@ namespace Clunks
             GUILayout.EndHorizontal();
             GUILayout.FlexibleSpace();
             GUILayout.Label("Linke Maus: malen / setzen\nRechte Maus: radieren / Objekt weg\nStrg+Z: rückgängig", sTiny);
-            if (GUILayout.Button("Zurück", sButton, GUILayout.Height(S(36)))) { ui = UiState.Menu; edShowLoad = false; }
+            if (GUILayout.Button("Zurück", sBtnSmall, GUILayout.Height(S(36)))) { ui = UiState.Menu; edShowLoad = false; }
             GUILayout.EndArea();
 
             // ---- Kartenansicht ----
@@ -423,17 +423,18 @@ namespace Clunks
                 GUILayout.BeginArea(R(lr.x + 12, lr.y + 10, lr.width - 24, lr.height - 20));
                 GUILayout.Label(names.Count == 0 ? "Noch keine Karten gespeichert." : "Gespeicherte Karten", sSmall);
                 edLoadScroll = GUILayout.BeginScrollView(edLoadScroll);
+                HandleWheel(ref edLoadScroll, S(lr.height - 60f));
                 foreach (var n in names)
                 {
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(n, sSmall);
                     string nn = n;
-                    if (GUILayout.Button("Laden", sButton, GUILayout.Width(S(100)), GUILayout.Height(S(34))))
+                    if (GUILayout.Button("Laden", sBtnSmall, GUILayout.Width(S(100)), GUILayout.Height(S(34))))
                     {
                         var m = CustomMap.Decode(MapStore.LoadRaw(nn));
                         if (m != null) { edMap = m; edUndo.Clear(); edDirty = true; edShowLoad = false; EdMessage(Loc.T("Geladen: ") + m.Name); }
                     }
-                    if (GUILayout.Button("X", sButton, GUILayout.Width(S(44)), GUILayout.Height(S(34)))) MapStore.Delete(nn);
+                    if (GUILayout.Button("X", sBtnSmall, GUILayout.Width(S(44)), GUILayout.Height(S(34)))) MapStore.Delete(nn);
                     GUILayout.EndHorizontal();
                 }
                 GUILayout.EndScrollView();

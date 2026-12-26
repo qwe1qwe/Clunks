@@ -11,6 +11,7 @@ namespace Clunks
 #if UNITY_WEBGL && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void ClunksCopyText(string text);
         [DllImport("__Internal")] static extern void ClunksClearQuery();
+        [DllImport("__Internal")] static extern void ClunksTextPrompt(string go, string title, string value, int max, string ok, string cancel);
 #endif
 
         public static void Copy(string text)
@@ -26,6 +27,22 @@ namespace Clunks
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             try { ClunksClearQuery(); } catch { }
+#endif
+        }
+
+        /// <summary>Eingabedialog der Webseite (Handy): Antwort kommt über OnWebText / OnWebTextCancel am GameObject.</summary>
+        public static void OpenTextPrompt(string go, string title, string value, int max, string ok, string cancel)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebGLInput.captureAllKeyboardInput = false;   // Tasten gehören solange dem Dialog
+            ClunksTextPrompt(go, title, value, max, ok, cancel);
+#endif
+        }
+
+        public static void TextPromptClosed()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebGLInput.captureAllKeyboardInput = true;
 #endif
         }
 

@@ -181,7 +181,7 @@ namespace Clunks
         /// fast = Zustandsdaten, bei denen nur das Neueste zählt (Snapshots, Eingaben): unzuverlässig-sequenziert,
         /// damit sich bei hohem Ping keine Warteschlange alter Pakete aufstaut. Große Pakete gehen weiter zuverlässig.
         /// </summary>
-        const int FastMaxBytes = 1000;
+        const int FastMaxBytes = 1100;
 
         void Send(ulong target, byte[] data, bool fast = false)
         {
@@ -217,10 +217,10 @@ namespace Clunks
             }
         }
 
-        public void SendToClient(ulong id, byte[] data)
+        public void SendToClient(ulong id, byte[] data, bool fast = false)
         {
-            if (offline || !IsServer || id == NM.LocalClientId) return;
-            Send(id, data);
+            if (offline || !IsServer || !IsConnected(id) || id == NM.LocalClientId) return;
+            Send(id, data, fast);
         }
 
         public void BroadcastToRemote(byte[] data, bool fast = false)

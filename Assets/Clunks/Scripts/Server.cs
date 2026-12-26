@@ -18,12 +18,21 @@ namespace Clunks
         public readonly Dictionary<ulong, string> Players = new Dictionary<ulong, string>();
         public readonly HashSet<ulong> Ready = new HashSet<ulong>();   // Netzwerk-Spieler, die „Bereit“ gedrückt haben (Host zählt immer als bereit)
 
-        /// <summary>Alle verbundenen Mitspieler (außer dem Host) sind bereit.</summary>
+        public readonly HashSet<ulong> Spectators = new HashSet<ulong>();   // schauen nur zu, haben kein Team
+
+        public string SpectatorNames()
+        {
+            var l = new List<string>();
+            foreach (var id in Spectators) if (Players.TryGetValue(id, out var n)) l.Add(n);
+            return string.Join(", ", l);
+        }
+
+        /// <summary>Alle verbundenen Mitspieler (außer Host und Zuschauern) sind bereit.</summary>
         public bool AllReady
         {
             get
             {
-                foreach (var id in Players.Keys) if (id != net.LocalId && !Ready.Contains(id)) return false;
+                foreach (var id in Players.Keys) if (id != net.LocalId && !Ready.Contains(id) && !Spectators.Contains(id)) return false;
                 return true;
             }
         }
@@ -66,7 +75,6 @@ namespace Clunks
         Vector2 torchDir;
         float torchAcc, torchStuck;
         float reelT, reelStuck;
-        public const float ParachuteOpen = 260f, ParachuteSink = 120f;
         readonly List<BotState> torchHit = new List<BotState>();
 
         const float R = Defs.BotRadius;
@@ -115,17 +123,29 @@ namespace Clunks
             LobbyTeams.RemoveAll(t => t.MemberIds.Count == 0);
         }
 
+        // Regelwerk (mit eigener Karte schnell mehrere 100 KB) nur schicken, wenn es sich geändert hat
+        int cfgRev = 1;
+        readonly Dictionary<ulong, int> cfgSent = new Dictionary<ulong, int>();
+
         public void BroadcastLobby()
         {
-            net.BroadcastToRemote(BuildLobby());
+            byte[] with = null, without = null;
+            foreach (var id in Players.Keys)
+            {
+                if (id == net.LocalId) continue;
+                bool known = cfgSent.TryGetValue(id, out int rev) && rev == cfgRev;
+                if (known) net.SendToClient(id, without ?? (without = BuildLobby(false)));
+                else { cfgSent[id] = cfgRev; net.SendToClient(id, with ?? (with = BuildLobby(true))); }
+            }
         }
 
-        byte[] BuildLobby()
+        byte[] BuildLobby(bool withCfg)
         {
             return MsgIO.Build(MsgType.Lobby, w =>
             {
                 w.Write(InMatch);
-                w.Write(Cfg.ToJson(false));
+                w.Write(withCfg);
+                if (withCfg) w.Write(Cfg.ToJson(false));
                 w.Write((byte)LobbyTeams.Count);
                 foreach (var t in LobbyTeams)
                 {
@@ -142,6 +162,14 @@ namespace Clunks
                 w.Write(net.LocalId);
                 w.Write((byte)Ready.Count);
                 foreach (var id in Ready) w.Write(id);
+                w.Write((byte)Mathf.Min(255, Spectators.Count));
+                int sn = 0;
+                foreach (var id in Spectators)
+                {
+                    if (sn++ >= 255) break;
+                    w.Write(id);
+                    w.Write(Players.TryGetValue(id, out var n) ? n : "?");
+                }
             });
         }
 
@@ -154,6 +182,10 @@ namespace Clunks
         {
             Players.Remove(id);
             Ready.Remove(id);
+            Spectators.Remove(id);
+            links.Remove(id);
+            cfgSent.Remove(id);
+            jumpSeen.Remove(id);
             LeaveLobbyTeams(id);
             if (World != null)
             {
@@ -193,8 +225,11 @@ namespace Clunks
                         case MsgType.Hello:
                         {
                             string name = MsgIO.Clean(r.ReadString());
+                            bool watch = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
                             Players[sender] = name;
-                            if (!LobbyTeams.Exists(t => t.HasMember(sender))) AddTeam(sender, name);
+                            cfgSent.Remove(sender);
+                            if (watch) Spectators.Add(sender);
+                            else if (!LobbyTeams.Exists(t => t.HasMember(sender)) && !AddTeam(sender, name)) Spectators.Add(sender);   // Lobby voll
                             BroadcastLobby();
                             if (InMatch) net.SendToClient(sender, MsgIO.Build(MsgType.MatchStart, World.WriteStart));
                             break;
@@ -214,7 +249,7 @@ namespace Clunks
                         case MsgType.AddLocalTeam:
                         {
                             string name = r.ReadString();
-                            if (fromHost && !InMatch && AddTeam(sender, name)) BroadcastLobby();
+                            if (fromHost && !InMatch && AddTeam(sender, name)) { Spectators.Remove(sender); BroadcastLobby(); }
                             break;
                         }
                         case MsgType.JoinTeam:
@@ -225,6 +260,7 @@ namespace Clunks
                             var target = LobbyTeams.Find(x => x.Id == id);
                             if (id != 255 && (target == null || target.HasMember(sender))) break;
                             LeaveLobbyTeams(sender);
+                            Spectators.Remove(sender);
                             if (id == 255 || !LobbyTeams.Contains(target)) AddTeam(sender, name);
                             else target.AddMember(sender, name);
                             BroadcastLobby();
@@ -250,6 +286,7 @@ namespace Clunks
                             if (fromHost && !InMatch && t != null && name.Length > 0 && t.MemberIds.Count < 16)
                             {
                                 t.AddMember(sender, name);
+                                Spectators.Remove(sender);
                                 BroadcastLobby();
                             }
                             break;
@@ -261,6 +298,9 @@ namespace Clunks
                             if (t != null && !InMatch && (fromHost || t.Owner == sender))
                             {
                                 LobbyTeams.Remove(t);
+                                // wer jetzt kein Team mehr hat, schaut zu (sonst würde „Bereit“ ewig auf ihn warten)
+                                foreach (var m in t.MemberIds)
+                                    if (Players.ContainsKey(m) && !LobbyTeams.Exists(x => x.HasMember(m))) { Spectators.Add(m); Ready.Remove(m); }
                                 BroadcastLobby();
                             }
                             break;
@@ -270,7 +310,7 @@ namespace Clunks
                             string json = r.ReadString();
                             if (fromHost && !InMatch)
                             {
-                                try { Cfg = ModConfig.FromJson(json); }
+                                try { Cfg = ModConfig.FromJson(json); cfgRev++; }
                                 catch (Exception e) { Debug.LogWarning("Mod-JSON ungültig: " + e.Message); break; }
                                 foreach (var t in LobbyTeams)
                                     if (!Cfg.GearAllowed((int)t.Gear)) t.Gear = (GearId)FirstAllowedGear((int)t.Gear);
@@ -297,6 +337,39 @@ namespace Clunks
                             if (rt.Name == old) rt.Name = nn;          // Team hieß wie der Spieler → mit umbenennen
                             if (mid == sender && Players.ContainsKey(sender) && Players[sender] == old) Players[sender] = nn;
                             BroadcastLobby();
+                            break;
+                        }
+                        case MsgType.Spectate:
+                        {
+                            bool watch = r.ReadBoolean();
+                            if (InMatch) break;
+                            if (watch)
+                            {
+                                LeaveLobbyTeams(sender);
+                                Ready.Remove(sender);
+                                Spectators.Add(sender);
+                            }
+                            else if (Spectators.Contains(sender)
+                                     && AddTeam(sender, Players.TryGetValue(sender, out var sn) ? sn : "Spieler"))
+                                Spectators.Remove(sender);
+                            BroadcastLobby();
+                            break;
+                        }
+                        case MsgType.SnapAck:
+                            OnAck(sender, r.ReadUInt16());
+                            break;
+                        case MsgType.Control:
+                        {
+                            var c = ControlMsg.Read(r);
+                            if (IsActiveOwner(sender)) ApplyControl(sender, c);
+                            break;
+                        }
+                        case MsgType.CmdFire:
+                        {
+                            var c = ControlMsg.Read(r);
+                            byte wpn = r.ReadByte();
+                            float power = r.ReadSingle();
+                            if (IsActiveOwner(sender)) RemoteFire(sender, c, wpn, power);
                             break;
                         }
                         case MsgType.SetReady:
@@ -377,6 +450,135 @@ namespace Clunks
                 absAim = Mathf.Clamp(abs, Defs.AimMin, Defs.AimMax);
                 absFacing = fac >= 0 ? (sbyte)1 : (sbyte)-1;
             }
+        }
+
+        // ---------------- Steuerung durch Mitspieler (Zielen und Aufladen rechnet ihr Gerät) ----------------
+
+        readonly Dictionary<ulong, byte> jumpSeen = new Dictionary<ulong, byte>();
+        ulong ctlOwner = ulong.MaxValue;
+        ushort ctlSeq;
+        float ctlAt;
+
+        /// <summary>Der aktive Spieler sitzt an einem anderen Gerät.</summary>
+        bool RemoteTurn
+        {
+            get { var t = World != null ? World.ActiveTeam : null; return t != null && t.CurrentId != net.LocalId; }
+        }
+
+        void ApplyControl(ulong sender, ControlMsg c)
+        {
+            var w = World;
+            if (sender == ctlOwner && (short)(c.Seq - ctlSeq) <= 0) return;   // veraltet
+            ctlOwner = sender;
+            ctlSeq = c.Seq;
+            ctlAt = Time.unscaledTime;
+            ApplyInput(c.Move, 0, c.Fire, c.HasAim, c.Aim, c.Facing);
+            if (c.HasTarget) { w.HasTarget = true; w.Target = c.Target; }
+            bool charging = c.Charge > 0f && w.Phase == Phase.Turn && !w.HasFired && w.Countdown <= 0f && !w.JetActive && w.TorchTime <= 0f && !w.ReelActive;
+            w.Charging = charging;
+            w.Charge = charging ? c.Charge : 0f;
+            // Sprünge kommen als laufende Nummer – so geht keiner verloren und keiner zählt doppelt
+            bool known = jumpSeen.TryGetValue(sender, out byte seen);
+            jumpSeen[sender] = c.Jumps;
+            int diff = known ? (byte)(c.Jumps - seen) : 0;
+            for (int i = 0; i < Mathf.Min(diff, 2); i++) { ApplyFacing(); Jump(); }
+        }
+
+        void ApplyFacing()
+        {
+            var a = World.Active;
+            if (a != null && absPending && World.Phase == Phase.Turn && !World.HasFired) a.Facing = absFacing;
+        }
+
+        /// <summary>Schuss eines Mitspielers: Winkel und Stärke genau so, wie er sie auf seinem Bildschirm hatte.</summary>
+        void RemoteFire(ulong sender, ControlMsg c, byte wpn, float power)
+        {
+            var w = World;
+            ApplyControl(sender, c);
+            var a = w.Active;
+            fireDown = fireUp = false;
+            if (a == null || !a.Alive || a.Sunk || w.Phase != Phase.Turn || w.HasFired || w.Countdown > 0f
+                || w.JetActive || w.TorchTime > 0f || w.ReelActive || GuidedActive()) return;
+            var team = w.Team(a.Team);
+            if ((int)w.Weapon != wpn) SelectWeapon(wpn);
+            if ((int)w.Weapon != wpn || !Defs.IsWeapon(w.Weapon) || !Defs.HasAmmo(team, wpn)) return;
+            if (c.HasAim) { a.Aim = Mathf.Clamp(c.Aim, Defs.AimMin, Defs.AimMax); a.Facing = c.Facing; absPending = false; }
+            var def = Defs.Def(wpn);
+            Fire(a, team, def, def.Charged && !float.IsNaN(power) ? Mathf.Clamp(power, 0.08f, 1f) : 1f);
+        }
+
+        // ---------------- Zustandspakete: pro Mitspieler gedrosselt, wenn seine Leitung nicht nachkommt ----------------
+
+        class Link
+        {
+            public readonly Queue<KeyValuePair<ushort, float>> Pending = new Queue<KeyValuePair<ushort, float>>();
+            public float RttMin = 0.5f, LastSent = -10f;
+        }
+        readonly Dictionary<ulong, Link> links = new Dictionary<ulong, Link>();
+        ushort snapSeq;
+        int snapRr;
+        byte[] lastTeams;
+        const int SnapBudget = 960;   // passt samt Kopfdaten sicher in ein Netzwerkpaket
+
+        void OnAck(ulong sender, ushort seq)
+        {
+            if (!links.TryGetValue(sender, out var l)) return;
+            while (l.Pending.Count > 0 && (short)(seq - l.Pending.Peek().Key) >= 0)
+            {
+                var p = l.Pending.Dequeue();
+                if (p.Key != seq) continue;
+                float rtt = Time.unscaledTime - p.Value;
+                l.RttMin = Mathf.Min(rtt, l.RttMin + 0.002f);   // darf langsam wieder steigen
+            }
+        }
+
+        void SendSnapshots()
+        {
+            var w = World;
+            float now = Time.unscaledTime;
+            var teams = MsgIO.Build(MsgType.TeamInfo, w.WriteTeams);
+            if (!Same(teams, lastTeams)) { lastTeams = teams; net.BroadcastToRemote(teams); }
+
+            byte[] data = null;
+            foreach (var id in Players.Keys)
+            {
+                if (id == net.LocalId) continue;
+                if (!links.TryGetValue(id, out var l)) links[id] = l = new Link();
+                // Alte Pakete noch unbestätigt = Stau. Dann nur noch 5x pro Sekunde senden, bis die Leitung frei ist.
+                bool jam = l.Pending.Count > 0 && now - l.Pending.Peek().Value > l.RttMin + 0.2f;
+                if (jam && now - l.LastSent < 0.2f) continue;
+                if (data == null) data = BuildSnapshot(now);
+                l.LastSent = now;
+                l.Pending.Enqueue(new KeyValuePair<ushort, float>(snapSeq, now));
+                if (l.Pending.Count > 90) l.Pending.Dequeue();
+                net.SendToClient(id, data, true);
+            }
+        }
+
+        static bool Same(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        byte[] BuildSnapshot(float now)
+        {
+            var w = World;
+            w.CanFlip = canFlip;
+            w.SinceJump = simTime - lastJumpAt;
+            snapSeq++;
+            var t = w.ActiveTeam;
+            bool ack = t != null && t.CurrentId == ctlOwner;
+            return MsgIO.Build(MsgType.Snapshot, wr =>
+            {
+                wr.Write(snapSeq);
+                wr.Write(now);
+                wr.Write(ack);
+                wr.Write(ctlSeq);
+                wr.Write((ushort)Mathf.Clamp(Mathf.RoundToInt((now - ctlAt) * 1000f), 0, 65535));
+                w.WriteSnapshot(wr, now, ref snapRr, SnapBudget);
+            });
         }
 
         void ResetInput()
@@ -487,6 +689,10 @@ namespace Clunks
             settleWait = 1.0f;
 
             BroadcastLobby();
+            links.Clear();
+            lastTeams = null;
+            snapRr = 0;
+            ctlOwner = ulong.MaxValue;
             net.BroadcastToRemote(MsgIO.Build(MsgType.MatchStart, w.WriteStart));
             game.BeginMatchLocal(w, terrain);
         }
@@ -549,7 +755,7 @@ namespace Clunks
             if (snapAcc >= 1f / Defs.SnapHz)
             {
                 snapAcc = 0f;
-                net.BroadcastToRemote(MsgIO.Build(MsgType.Snapshot, World.WriteSnapshot), true);
+                SendSnapshots();
             }
         }
 
@@ -840,24 +1046,8 @@ namespace Clunks
             if (w.Phase != Phase.Turn && w.Phase != Phase.Retreat) return;
             if (w.JetActive) { EndJet(); return; }
             if (w.ReelActive) { EndReel(); return; }
-            var t = w.Team(a.Team);
-            float jm = Defs.JumpMul(t.Gear);
-            if (a.Grounded)
-            {
-                a.Vel = new Vector2(a.Facing * Defs.JumpVX, Defs.JumpVY * jm);
-                a.Pos.y += 1f;
-                a.Grounded = false;
-                lastJumpAt = simTime;
-                canFlip = true;
-            }
-            else if (canFlip && simTime - lastJumpAt < 0.4f)
-            {
-                // Doppelt gedrückt: Rückwärtssalto – deutlich höher, leicht nach hinten
-                a.Vel = new Vector2(-a.Facing * Defs.FlipVX, Defs.FlipVY * jm);
-                canFlip = false;
-            }
+            BotPhysics.Jump(a, w.Team(a.Team).Gear, simTime, ref canFlip, ref lastJumpAt);
         }
-
 
         void SelectWeapon(byte id)
         {
@@ -878,6 +1068,7 @@ namespace Clunks
             var team = w.Team(a.Team);
             if (!Defs.IsWeapon(w.Weapon)) return;   // keine Waffe gewählt: Feuer macht nichts
             if (!Defs.HasAmmo(team, (int)w.Weapon)) { w.Weapon = Defs.NoWeapon; return; }
+            if (RemoteTurn) return;   // Mitspieler schicken den fertigen Schuss (RemoteFire)
 
             if (def.Charged)
             {
@@ -1590,19 +1781,7 @@ namespace Clunks
             var w = World;
             jetT += dt;
             bool thrust = inFire;
-            if (thrust && a.Grounded)
-            {
-                a.Grounded = false;
-                a.Pos.y += 1f;
-            }
-            if (!a.Grounded)
-            {
-                if (thrust) a.Vel.y += 1150f * dt;
-                a.Vel.x += inMove * 520f * dt;
-                a.Vel.x = Mathf.Clamp(a.Vel.x * (inMove == 0 ? 1f - dt * 1.5f : 1f), -220f, 220f);
-                a.Vel.y = Mathf.Clamp(a.Vel.y, -420f, 240f);
-                if (inMove != 0) a.Facing = (sbyte)inMove;
-            }
+            BotPhysics.Jet(a, dt, thrust, inMove);
             w.JetFuel -= dt * (thrust ? 1f : 0.3f);
             if (w.JetFuel <= 0f) EndJet();
             else if (a.Grounded && jetT > 0.5f && !thrust) EndJet();
@@ -1765,6 +1944,7 @@ namespace Clunks
 
         // ---------------- Physik ----------------
 
+        /// <summary>Figur einen Schritt weiter: gemeinsame Physik (BotPhysics) plus alles, was nur der Host entscheidet.</summary>
         void StepBot(BotState b, float dt, int move)
         {
             if (!b.Alive) return;
@@ -1780,65 +1960,9 @@ namespace Clunks
             var gear = w.Team(b.Team).Gear;
             if (b.Grounded) b.ChuteOpen = false;
 
-            Unstick(b);
-
-            bool supported = Terrain.CircleHits(b.Pos + new Vector2(0f, -1.5f), R);
-            if (b.Grounded && !supported) { b.Grounded = false; b.Vel = Vector2.zero; }
-
-            if (b.Grounded)
-            {
-                b.Vel = Vector2.zero;
-                if (move != 0)
-                {
-                    b.Facing = (sbyte)move;
-                    Walk(b, move, Defs.WalkSpeed * Defs.WalkMul(gear) * dt);
-                }
-            }
-            else
-            {
-                b.Vel.y -= Defs.Gravity * dt;
-                // Fallschirm: öffnet sich bei schnellem Fall und bremst sanft ab
-                if (gear == GearId.Parachute && b.Vel.y < -ParachuteOpen) b.ChuteOpen = true;
-                if (b.ChuteOpen && b.Vel.y < 0f)
-                {
-                    b.Vel.y = Mathf.MoveTowards(b.Vel.y, -ParachuteSink, 900f * dt);
-                    b.Vel.x *= 1f - dt * 0.8f;
-                }
-                if (b.Vel.sqrMagnitude > 1400f * 1400f) b.Vel = b.Vel.normalized * 1400f;
-                float dist = b.Vel.magnitude * dt;
-                int steps = Mathf.Clamp(Mathf.CeilToInt(dist), 1, 60);
-                Vector2 delta = b.Vel * dt / steps;
-                for (int s = 0; s < steps; s++)
-                {
-                    Vector2 np = b.Pos + delta;
-                    if (!Terrain.CircleHits(np, R)) { b.Pos = np; continue; }
-
-                    bool hitY = Terrain.CircleHits(b.Pos + new Vector2(0f, delta.y), R);
-                    bool hitX = Terrain.CircleHits(b.Pos + new Vector2(delta.x, 0f), R);
-                    if (hitY && delta.y < 0f)
-                    {
-                        float impact = -b.Vel.y;
-                        if (!hitX && Mathf.Abs(b.Vel.x) > 60f)
-                        {
-                            FallDamage(b, gear, impact);
-                            b.Pos.x += delta.x;
-                            b.Vel.y = 0f;
-                            b.Vel.x *= 0.85f;
-                            break;
-                        }
-                        Land(b, gear, impact);
-                        break;
-                    }
-                    if (hitY) b.Vel.y = -b.Vel.y * 0.2f;
-                    if (hitX) b.Vel.x = -b.Vel.x * 0.3f;
-                    if (!hitX) b.Pos.x += delta.x;
-                    else if (!hitY) b.Pos.y += delta.y;
-                    break;
-                }
-            }
-
-            // Keine seitlichen Wände: wer über den Rand fliegt, landet in der Säure
-            if (b.Pos.y > Defs.MapH + 300f) { b.Pos.y = Defs.MapH + 300f; if (b.Vel.y > 0f) b.Vel.y = 0f; }
+            if (!BotPhysics.Unstick(Terrain, b)) CutFree(b);
+            float impact = BotPhysics.Step(Terrain, b, gear, dt, move);
+            if (impact > 0f) FallDamage(b, gear, impact);
 
             if (b.Pos.y - R * 0.5f < w.AcidLevel)
             {
@@ -1865,75 +1989,13 @@ namespace Clunks
             }
         }
 
-        static readonly Vector2[] UnstickDirs =
+        /// <summary>Komplett eingeschlossen: Platz freischneiden statt durch Decken zu springen.</summary>
+        void CutFree(BotState b)
         {
-            new Vector2(0f, 1f), new Vector2(-1f, 0f), new Vector2(1f, 0f),
-            new Vector2(-0.7f, 0.7f), new Vector2(0.7f, 0.7f), new Vector2(0f, -1f),
-            new Vector2(-0.7f, -0.7f), new Vector2(0.7f, -0.7f),
-        };
-
-        /// <summary>
-        /// Steckt eine Figur im Gelände (z. B. nach einem Träger, Explosionsschub oder an einer Decke),
-        /// wird sie zur nächsten freien Stelle geschoben – bevorzugt ein kleines Stück nach oben, sonst
-        /// zur Seite oder nach unten. Früher ging es nur nach oben (bis 24 px), dadurch konnte man sich
-        /// durch Decken „nach oben buggen“.
-        /// </summary>
-        void Unstick(BotState b)
-        {
-            if (!Terrain.CircleHits(b.Pos, R)) return;
-            for (int d = 1; d <= 14; d++)
-            {
-                // nach oben nur kleine Schritte (Stufen/Schrägen), größere Distanzen eher seitlich/unten
-                for (int k = 0; k < UnstickDirs.Length; k++)
-                {
-                    if (k == 0 && d > 8) continue;
-                    Vector2 np = b.Pos + UnstickDirs[k] * d;
-                    if (!Terrain.CircleHits(np, R)) { b.Pos = np; return; }
-                }
-            }
-            // komplett eingeschlossen: Platz freischneiden statt durch Decken zu springen
-            Terrain.Carve(Mathf.RoundToInt(b.Pos.x), Mathf.RoundToInt(b.Pos.y), Mathf.CeilToInt(R + 2f));
-            World.Carves.Add(new Vector3Int(Mathf.RoundToInt(b.Pos.x), Mathf.RoundToInt(b.Pos.y), Mathf.CeilToInt(R + 2f)));
-            int cx = Mathf.RoundToInt(b.Pos.x), cy = Mathf.RoundToInt(b.Pos.y);
-            short rr = (short)Mathf.CeilToInt(R + 2f);
-            Emit(MsgIO.Build(MsgType.EvExplosion, wr => { wr.Write(cx); wr.Write(cy); wr.Write(rr); wr.Write((byte)5); }));
-        }
-
-        void Walk(BotState b, int dir, float dist)
-        {
-            float remaining = dist;
-            while (remaining > 0.001f)
-            {
-                float stepX = Mathf.Min(1f, remaining) * dir;
-                remaining -= Mathf.Abs(stepX);
-                Vector2 basePos = b.Pos + new Vector2(stepX, 0f);
-                bool ok = false;
-                Vector2 np = basePos;
-                for (int up = 0; up <= 4; up++)   // max. 4 px Stufe pro Pixel – steile Wände sind nicht begehbar
-                {
-                    np = basePos + new Vector2(0f, up);
-                    if (!Terrain.CircleHits(np, R)) { ok = true; break; }
-                }
-                if (!ok) return;
-
-                int down = 0;
-                while (down < 6 && !Terrain.CircleHits(np + new Vector2(0f, -1f), R)) { np.y -= 1f; down++; }
-                b.Pos = np;
-
-                if (!Terrain.CircleHits(np + new Vector2(0f, -1.5f), R))
-                {
-                    b.Grounded = false;
-                    b.Vel = new Vector2(dir * 40f, 0f);
-                    return;
-                }
-            }
-        }
-
-        void Land(BotState b, GearId gear, float impact)
-        {
-            b.Vel = Vector2.zero;
-            b.Grounded = true;
-            FallDamage(b, gear, impact);
+            int cx = Mathf.RoundToInt(b.Pos.x), cy = Mathf.RoundToInt(b.Pos.y), r = Mathf.CeilToInt(R + 2f);
+            Terrain.Carve(cx, cy, r);
+            World.Carves.Add(new Vector3Int(cx, cy, r));
+            Emit(MsgIO.Build(MsgType.EvExplosion, wr => { wr.Write(cx); wr.Write(cy); wr.Write((short)r); wr.Write((byte)5); }));
         }
 
         void FallDamage(BotState b, GearId gear, float impact)

@@ -23,6 +23,16 @@ namespace Clunks
     {
         public static bool IsMobile => Application.isMobilePlatform;
 
+        /// <summary>
+        /// Mausrad in Rasten. Je nach Unity-/Input-System-Version und Browser meldet eine Raste 1, 3, 100 oder 120 –
+        /// früher wurde immer durch 120 geteilt, dadurch gingen einzelne Rasten verloren.
+        /// </summary>
+        public static float Notches(float raw)
+        {
+            float v = Mathf.Abs(raw) >= 20f ? raw / 120f : raw;
+            return Mathf.Clamp(v, -3f, 3f);
+        }
+
         public static void Init()
         {
 #if !ENABLE_INPUT_SYSTEM
@@ -105,7 +115,7 @@ namespace Clunks
 
         public static float Scroll
         {
-            get { var m = Mouse.current; return m == null ? 0f : m.scroll.ReadValue().y / 120f; }
+            get { var m = Mouse.current; return m == null ? 0f : Notches(m.scroll.ReadValue().y); }
         }
 
         public static void Touches(List<TouchPt> list)
@@ -180,7 +190,7 @@ namespace Clunks
         public static Vector2 MousePos => Input.mousePosition;
         public static bool MouseHeld(int b) => Input.GetMouseButton(b);
         public static bool MouseDown(int b) => Input.GetMouseButtonDown(b);
-        public static float Scroll => Input.mouseScrollDelta.y;
+        public static float Scroll => Notches(Input.mouseScrollDelta.y);
 
         public static void Touches(List<TouchPt> list)
         {
